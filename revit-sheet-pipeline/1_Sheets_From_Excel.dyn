@@ -1,0 +1,320 @@
+{
+  "Uuid": "b47aa3bc-d8ec-46bf-a34b-c966db958bc3",
+  "IsCustomNode": false,
+  "Description": "Creates the sheets in an Excel sheet list (column A number, column B name) on a chosen title block and sets each sheet's Stage. Sheets that already exist are skipped. Leave Title block empty to list the title blocks.",
+  "Name": "Sheets_From_Excel",
+  "ElementResolver": {
+    "ResolutionMap": {}
+  },
+  "Inputs": [
+    {
+      "Id": "745aed7f52c843d9b5b7dbbb800326ae",
+      "Name": "Excel sheet list",
+      "Type": "string",
+      "Type2": "string",
+      "Value": ".\\sheet-list-example.xlsx",
+      "Description": "An .xlsx file: sheet number in column A, sheet name in column B, no header row."
+    },
+    {
+      "Id": "9d0d1fe47bc34e9e8dfa6c808906e131",
+      "Name": "Stage",
+      "Type": "string",
+      "Type2": "string",
+      "Value": "DD",
+      "Description": "Written to each new sheet's Stage parameter, if the sheet has one."
+    },
+    {
+      "Id": "e676ba33184a4f18a02687edfbdafdfd",
+      "Name": "Title block",
+      "Type": "string",
+      "Type2": "string",
+      "Value": "",
+      "Description": "The title block type, such as A1 HORIZONTAL. Leave empty to list them."
+    }
+  ],
+  "Outputs": [
+    {
+      "Id": "2c61a1297b2741078b7b872eb02b4f63",
+      "Name": "Creation",
+      "Type": "unknown",
+      "InitialValue": "",
+      "Description": "Visualizes a node's output"
+    }
+  ],
+  "Nodes": [
+    {
+      "ConcreteType": "PythonNodeModels.PythonNode, PythonNodeModels",
+      "Code": "def _id_int(eid):\r\n    \"\"\"An ElementId as an integer: ElementId.Value (64-bit) since Revit 2024, as IntegerValue is deprecated.\"\"\"\r\n    try:\r\n        return int(eid.Value)\r\n    except AttributeError:\r\n        return int(eid.IntegerValue)\r\n\r\nimport clr\r\nclr.AddReference('RevitAPI')\r\nclr.AddReference('RevitServices')\r\nfrom Autodesk.Revit.DB import *\r\nfrom RevitServices.Persistence import DocumentManager\r\nfrom RevitServices.Transactions import TransactionManager\r\nimport zipfile\r\nimport xml.etree.ElementTree as ET\r\n\r\ndoc = DocumentManager.Instance.CurrentDBDocument\r\nexcel_path  = str(IN[0])\r\nstage_value = str(IN[1]).strip()\r\ntb_filter   = str(IN[2]).strip()\r\n\r\nNS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'\r\nshared = []\r\nwith zipfile.ZipFile(excel_path) as z:\r\n    if 'xl/sharedStrings.xml' in z.namelist():\r\n        for si in ET.parse(z.open('xl/sharedStrings.xml')).findall('.//{%s}si' % NS):\r\n            t = si.find('.//{%s}t' % NS)\r\n            shared.append(t.text if t is not None and t.text else '')\r\n    sheet_data = []\r\n    for row in ET.parse(z.open('xl/worksheets/sheet1.xml')).findall('.//{%s}row' % NS):\r\n        vals = []\r\n        for c in row.findall('{%s}c' % NS):\r\n            v = c.find('{%s}v' % NS)\r\n            if v is None:\r\n                vals.append('')\r\n            elif c.get('t') == 's':\r\n                vals.append(shared[int(v.text)])\r\n            else:\r\n                vals.append(v.text or '')\r\n        if len(vals) >= 2 and vals[0].strip() and vals[1].strip():\r\n            sheet_data.append((vals[0].strip(), vals[1].strip()))\r\n\r\ncol = (FilteredElementCollector(doc)\r\n       .OfClass(FamilySymbol)\r\n       .OfCategory(BuiltInCategory.OST_TitleBlocks)\r\n       .WhereElementIsElementType())\r\n\r\nall_tbs, exact, partial = [], [], []\r\nfor tb in col:\r\n    try:\r\n        name = tb.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_NAME).AsString()\r\n    except Exception:\r\n        name = str(_id_int(tb.Id))\r\n    all_tbs.append(name)\r\n    if tb_filter and name.strip().lower() == tb_filter.lower():\r\n        exact.append(tb)\r\n    elif tb_filter and tb_filter.lower() in name.lower():\r\n        partial.append(tb)\r\n\r\n# An exact name wins; otherwise a part of a name must match one title block only, so the wrong one is never guessed.\r\ntb_el = exact[0] if exact else (partial[0] if len(partial) == 1 else None)\r\n\r\nif not tb_filter:\r\n    OUT = [\"Available title blocks:\"] + sorted(all_tbs)\r\nelif tb_el is None and len(partial) > 1:\r\n    OUT = [\"'\" + tb_filter + \"' matches more than one title block; type the full name:\"] + sorted(all_tbs)\r\nelif tb_el is None:\r\n    OUT = [\"Title block not found. Available:\"] + sorted(all_tbs)\r\nelse:\r\n    TransactionManager.Instance.EnsureInTransaction(doc)\r\n    if not tb_el.IsActive:\r\n        tb_el.Activate()\r\n        doc.Regenerate()\r\n    existing = {s.SheetNumber for s in FilteredElementCollector(doc).OfClass(ViewSheet)}\r\n    created, skipped, errors = [], [], []\r\n    for number, name in sheet_data:\r\n        if number in existing:\r\n            skipped.append(number + \" already exists\")\r\n            continue\r\n        try:\r\n            sheet = ViewSheet.Create(doc, tb_el.Id)\r\n            sheet.SheetNumber = number\r\n            sheet.Name = name\r\n            if stage_value:\r\n                p = sheet.LookupParameter(\"Stage\")\r\n                if p and not p.IsReadOnly:\r\n                    p.Set(stage_value)\r\n            created.append(number + \" - \" + name)\r\n        except Exception as ex:\r\n            errors.append(number + \" ERROR: \" + str(ex))\r\n    TransactionManager.Instance.TransactionTaskDone()\r\n    OUT = [str(len(created)) + \" created, \" + str(len(skipped)) + \" skipped, \" + str(len(errors)) + \" errors\",\r\n           created, skipped, errors]",
+      "Engine": "CPython3",
+      "VariableInputPorts": true,
+      "Id": "e2e87af0f9c3457b807aa421a977571d",
+      "NodeType": "PythonScriptNode",
+      "Inputs": [
+        {
+          "Id": "3deed9c75ae044759f5a5d42b249f0f3",
+          "Name": "IN[0]",
+          "Description": "Input #0",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "f611cc6f89b845cf94027e56ebcdd486",
+          "Name": "IN[1]",
+          "Description": "Input #1",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "6c2664e800324d3ca24bba328a52fd25",
+          "Name": "IN[2]",
+          "Description": "Input #2",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Outputs": [
+        {
+          "Id": "133e94e01bab40afa22ccaa7ab8599c5",
+          "Name": "OUT",
+          "Description": "Result of the python script",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Runs an embedded Python script."
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.Filename, CoreNodeModels",
+      "Id": "745aed7f52c843d9b5b7dbbb800326ae",
+      "NodeType": "ExtensionNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "2eaf3cff2a034f3e80863222b29a0cd8",
+          "Name": "",
+          "Description": "File Path",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Allows you to select a file on the system and returns its file path",
+      "HintPath": "",
+      "InputValue": ".\\sheet-list-example.xlsx"
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.StringInput, CoreNodeModels",
+      "Id": "9d0d1fe47bc34e9e8dfa6c808906e131",
+      "NodeType": "StringInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "f9e769cad2c94e22a04d98531785da59",
+          "Name": "",
+          "Description": "String",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Creates a string",
+      "InputValue": "DD"
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.StringInput, CoreNodeModels",
+      "Id": "e676ba33184a4f18a02687edfbdafdfd",
+      "NodeType": "StringInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "264288f93a5245d990e20cf1efb76697",
+          "Name": "",
+          "Description": "String",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Creates a string",
+      "InputValue": ""
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Watch, CoreNodeModels",
+      "WatchWidth": 452.0,
+      "WatchHeight": 1768.8,
+      "Id": "2c61a1297b2741078b7b872eb02b4f63",
+      "NodeType": "ExtensionNode",
+      "Inputs": [
+        {
+          "Id": "012f7c27e28d406388b75b86e0bb699e",
+          "Name": "",
+          "Description": "Node to show output from",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Outputs": [
+        {
+          "Id": "fcf0cc8cb54046078fae0dd05e97aa3d",
+          "Name": "",
+          "Description": "Node output",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Visualizes a node's output"
+    }
+  ],
+  "Connectors": [
+    {
+      "Start": "133e94e01bab40afa22ccaa7ab8599c5",
+      "End": "012f7c27e28d406388b75b86e0bb699e",
+      "Id": "56927f939a3d46ec91ebfa67eb4651e7",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "2eaf3cff2a034f3e80863222b29a0cd8",
+      "End": "3deed9c75ae044759f5a5d42b249f0f3",
+      "Id": "0544edc7bf8e4bc789faa9afd0541dd9",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "f9e769cad2c94e22a04d98531785da59",
+      "End": "f611cc6f89b845cf94027e56ebcdd486",
+      "Id": "928cda11d6f24bdfb620d427035cecfa",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "264288f93a5245d990e20cf1efb76697",
+      "End": "6c2664e800324d3ca24bba328a52fd25",
+      "Id": "a28f2817a7f241beae993300abb20e91",
+      "IsHidden": "False"
+    }
+  ],
+  "Dependencies": [],
+  "NodeLibraryDependencies": [],
+  "EnableLegacyPolyCurveBehavior": true,
+  "Thumbnail": "",
+  "GraphDocumentationURL": null,
+  "ExtensionWorkspaceData": [
+    {
+      "ExtensionGuid": "28992e1d-abb9-417f-8b1b-05e053bee670",
+      "Name": "Properties",
+      "Version": "3.3",
+      "Data": {}
+    },
+    {
+      "ExtensionGuid": "DFBD9CC0-DB40-457A-939E-8C8555555A9D",
+      "Name": "Generative Design",
+      "Version": "8.2",
+      "Data": {}
+    }
+  ],
+  "Author": "Angus O (aoarchi)",
+  "Linting": {
+    "activeLinter": "None",
+    "activeLinterId": "7b75fb44-43fd-4631-a878-29f4d5d8399a",
+    "warningCount": 0,
+    "errorCount": 0
+  },
+  "Bindings": [],
+  "View": {
+    "Dynamo": {
+      "ScaleFactor": 1.0,
+      "HasRunWithoutCrash": true,
+      "IsVisibleInDynamoLibrary": true,
+      "Version": "3.3.0.6316",
+      "RunType": "Manual",
+      "RunPeriod": "1000"
+    },
+    "Camera": {
+      "Name": "_Background Preview",
+      "EyeX": -17.0,
+      "EyeY": 24.0,
+      "EyeZ": 50.0,
+      "LookX": 12.0,
+      "LookY": -13.0,
+      "LookZ": -58.0,
+      "UpX": 0.0,
+      "UpY": 1.0,
+      "UpZ": 0.0
+    },
+    "ConnectorPins": [],
+    "NodeViews": [
+      {
+        "Id": "e2e87af0f9c3457b807aa421a977571d",
+        "Name": "Print Script",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 1354.4,
+        "Y": 614.4000000000001
+      },
+      {
+        "Id": "745aed7f52c843d9b5b7dbbb800326ae",
+        "Name": "Excel sheet list",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 720.2161407507627,
+        "Y": 510.3850601288857
+      },
+      {
+        "Id": "9d0d1fe47bc34e9e8dfa6c808906e131",
+        "Name": "Stage",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 977.2593193089533,
+        "Y": 646.033724817313
+      },
+      {
+        "Id": "e676ba33184a4f18a02687edfbdafdfd",
+        "Name": "Title block",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 991.170588305331,
+        "Y": 769.3510873517652
+      },
+      {
+        "Id": "2c61a1297b2741078b7b872eb02b4f63",
+        "Name": "Creation",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": true,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 1635.382043776184,
+        "Y": 614.170578741257
+      }
+    ],
+    "Annotations": [],
+    "X": -197.39741165689793,
+    "Y": -66.33876123629386,
+    "Zoom": 0.4901383064747838
+  }
+}

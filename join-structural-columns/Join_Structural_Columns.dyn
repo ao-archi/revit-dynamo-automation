@@ -1,0 +1,168 @@
+{
+  "Uuid": "8bab6ccb-0e0a-4928-8724-95b9794d8b71",
+  "IsCustomNode": false,
+  "Description": "Attaches every structural column to the structural floor at its base and at its top (Cut Column, Maximum justification), choosing the right slab on levels with more than one.",
+  "Name": "Join_STR_Columns",
+  "ElementResolver": {
+    "ResolutionMap": {}
+  },
+  "Inputs": [],
+  "Outputs": [
+    {
+      "Id": "198e348ccde74a0192a6fc127da392a1",
+      "Name": "Watch",
+      "Type": "unknown",
+      "InitialValue": "",
+      "Description": "Visualizes a node's output"
+    }
+  ],
+  "Nodes": [
+    {
+      "ConcreteType": "PythonNodeModels.PythonNode, PythonNodeModels",
+      "Code": "# ColumnAttachmentTool.py\r\n# Dynamo 3.x (CPython 3) - Revit 2025 and later\r\n# Attach every Structural Column in the project to the structural Floor\r\n# on its hosted base/top level. Uses Maximum justification and the\r\n# Cut Column cut style.\r\n#\r\n# Picking strategy (B: geometric verification, then Z-based ranking):\r\n#   For each candidate structural floor on the column's hosted end\r\n#   level, compute its Z range, whether the column's axis crosses any\r\n#   of its solids, and its XY distance to the column. Rank by:\r\n#     - Base: lowest top-Z first (slab the column is sitting on)\r\n#     - Top:  highest bottom-Z first (slab the column is reaching)\r\n#   Geometric hit breaks ties, then XY distance, then element id.\r\n#   Walk the ranked list; the first candidate NOT already attached\r\n#   to the OTHER end wins. This handles multi-slab levels (rebates,\r\n#   setdowns, thickenings) correctly: base grabs one slab, top grabs\r\n#   another.\r\n#\r\n# IN  : (none - uses Dynamo-bound doc)\r\n# OUT : {\r\n#   \"summary\":  { ... counts and totals ... },\r\n#   \"successes\": [...],   # both ends attached cleanly\r\n#   \"partials\":  [...],   # only one end attached (other skipped/errored)\r\n#   \"fails\":     [...],   # neither end attached, with a clear reason\r\n#   \"errors\":    [...],   # unexpected API / runtime failures\r\n#   \"warnings\":  [...],   # summary lines for the warning tile\r\n# }\r\n\r\ndef _id_int(eid):\r\n    \"\"\"An ElementId as an integer: ElementId.Value (64-bit) since Revit 2024, as IntegerValue is deprecated.\"\"\"\r\n    try:\r\n        return int(eid.Value)\r\n    except AttributeError:\r\n        return int(eid.IntegerValue)\r\n\r\nimport clr\r\nimport traceback\r\n\r\nclr.AddReference('RevitAPI')\r\nclr.AddReference('RevitServices')\r\n\r\nfrom RevitServices.Persistence import DocumentManager\r\nfrom RevitServices.Transactions import TransactionManager\r\n\r\nfrom Autodesk.Revit.DB import (\r\n    FilteredElementCollector, FamilyInstance, Floor,\r\n    BuiltInCategory, BuiltInParameter,\r\n    ElementId, Options, GeometryObject, GeometryInstance, Solid, Curve, Line,\r\n    XYZ, ViewDetailLevel, SolidCurveIntersectionOptions,\r\n    ColumnAttachment, ColumnAttachmentCutStyle, ColumnAttachmentJustification,\r\n)\r\n\r\n# ---------------------------------------------------------------------------\r\n# Config\r\n# ---------------------------------------------------------------------------\r\nCUT_STYLE     = ColumnAttachmentCutStyle.CutColumn\r\nJUSTIFICATION = ColumnAttachmentJustification.Maximum\r\nATTACH_OFFSET = 0.0\r\nBASE          = 0\r\nTOP           = 1\r\n\r\nGEOM_OPTS = Options()\r\nGEOM_OPTS.ComputeReferences = False\r\nGEOM_OPTS.IncludeNonVisibleObjects = False\r\nGEOM_OPTS.DetailLevel = ViewDetailLevel.Medium\r\n\r\nINTERSECT_OPTS = SolidCurveIntersectionOptions()\r\n\r\n# ---------------------------------------------------------------------------\r\ndoc = DocumentManager.Instance.CurrentDBDocument\r\n\r\nsuccesses, partials, fails, errors, warnings = [], [], [], [], []\r\n\r\ndef _id_str(eid):\r\n    if eid is None:\r\n        return \"?\"\r\n    try:\r\n        return str(_id_int(eid))\r\n    except Exception:\r\n        pass\r\n    try:\r\n        return str(int(eid))\r\n    except Exception:\r\n        pass\r\n    return str(eid)\r\n\r\ndef _level_name(level_id):\r\n    if level_id is None:\r\n        return \"?\"\r\n    try:\r\n        e = doc.GetElement(level_id)\r\n        if e is not None:\r\n            return e.Name\r\n    except Exception:\r\n        pass\r\n    return _id_str(level_id)\r\n\r\ndef _is_demolished(elem):\r\n    try:\r\n        p = elem.get_Parameter(BuiltInParameter.PHASE_DEMOLISHED)\r\n        if p is None:\r\n            return False\r\n        phase_id = p.AsElementId()\r\n        if phase_id is None:\r\n            return False\r\n        try:\r\n            return _id_int(phase_id) > 0\r\n        except Exception:\r\n            return int(phase_id) > 0\r\n    except Exception:\r\n        return False\r\n\r\ndef _is_in_group(elem):\r\n    try:\r\n        gid = elem.GroupId\r\n        if gid is None:\r\n            return False\r\n        try:\r\n            return _id_int(gid) > 0\r\n        except Exception:\r\n            return int(gid) > 0\r\n    except Exception:\r\n        return False\r\n\r\ndef _is_pinned(elem):\r\n    try:\r\n        return bool(elem.Pinned)\r\n    except Exception:\r\n        return False\r\n\r\ndef _is_slanted(col):\r\n    try:\r\n        return bool(col.IsSlantedColumn)\r\n    except Exception:\r\n        return False\r\n\r\ndef _level_id_int(elem, bip):\r\n    try:\r\n        p = elem.get_Parameter(bip)\r\n        if p is None:\r\n            return -1\r\n        eid = p.AsElementId()\r\n        if eid is None:\r\n            return -1\r\n        try:\r\n            return _id_int(eid)\r\n        except Exception:\r\n            return int(eid)\r\n    except Exception:\r\n        return -1\r\n\r\ndef _is_structural_floor(floor):\r\n    try:\r\n        p = floor.get_Parameter(BuiltInParameter.FLOOR_PARAM_IS_STRUCTURAL)\r\n        if p is None:\r\n            return True\r\n        try:\r\n            return p.AsInteger() == 1\r\n        except Exception:\r\n            v = p.AsValueString()\r\n            return v is not None and v.strip().lower() in (\"1\", \"yes\", \"true\")\r\n    except Exception:\r\n        return True\r\n\r\ndef _collect_solids(elem):\r\n    solids = []\r\n    try:\r\n        geo = elem.get_Geometry(GEOM_OPTS)\r\n    except Exception:\r\n        return solids\r\n    if geo is None:\r\n        return solids\r\n    try:\r\n        iterator = iter(geo)\r\n    except Exception:\r\n        return solids\r\n    for gobj in iterator:\r\n        if gobj is None:\r\n            continue\r\n        try:\r\n            if isinstance(gobj, GeometryInstance):\r\n                try:\r\n                    inst_geo = gobj.GetInstanceGeometry()\r\n                except Exception:\r\n                    inst_geo = None\r\n                if inst_geo is None:\r\n                    continue\r\n                for sub in inst_geo:\r\n                    if isinstance(sub, Solid) and sub.Volume > 1e-9:\r\n                        solids.append(sub)\r\n            elif isinstance(gobj, Solid) and gobj.Volume > 1e-9:\r\n                solids.append(gobj)\r\n        except Exception:\r\n            continue\r\n    return solids\r\n\r\ndef _solid_z_range(solid):\r\n    try:\r\n        bb = solid.GetBoundingBox()\r\n    except Exception:\r\n        return None\r\n    if bb is None:\r\n        return None\r\n    try:\r\n        return (bb.Min.Z, bb.Max.Z)\r\n    except Exception:\r\n        return None\r\n\r\ndef _column_axis_curve(col):\r\n    try:\r\n        loc = col.Location\r\n    except Exception:\r\n        loc = None\r\n    if loc is not None:\r\n        try:\r\n            c = loc.Curve\r\n            if c is not None:\r\n                return c\r\n        except Exception:\r\n            pass\r\n        try:\r\n            lp = loc.Point\r\n            if lp is not None:\r\n                z0, z1 = lp.Z, lp.Z\r\n                try:\r\n                    bb = col.get_BoundingBox(None)\r\n                    if bb is not None:\r\n                        z0 = bb.Min.Z\r\n                        z1 = bb.Max.Z\r\n                except Exception:\r\n                    pass\r\n                if z1 > z0:\r\n                    return Line.CreateBound(\r\n                        XYZ(lp.X, lp.Y, z0), XYZ(lp.X, lp.Y, z1))\r\n        except Exception:\r\n            pass\r\n    bb = col.get_BoundingBox(None)\r\n    if bb is None:\r\n        return None\r\n    cx = (bb.Min.X + bb.Max.X) / 2.0\r\n    cy = (bb.Min.Y + bb.Max.Y) / 2.0\r\n    try:\r\n        return Line.CreateBound(XYZ(cx, cy, bb.Min.Z), XYZ(cx, cy, bb.Max.Z))\r\n    except Exception:\r\n        return None\r\n\r\ndef _column_end_z(curve, base_or_top):\r\n    try:\r\n        if isinstance(curve, Line):\r\n            p0 = curve.GetEndPoint(0)\r\n            p1 = curve.GetEndPoint(1)\r\n            return p0.Z if base_or_top == 0 else p1.Z\r\n        try:\r\n            p0 = curve.Evaluate(0.0, True)\r\n            p1 = curve.Evaluate(1.0, True)\r\n            return p0.Z if base_or_top == 0 else p1.Z\r\n        except Exception:\r\n            pass\r\n    except Exception:\r\n        pass\r\n    return None\r\n\r\ndef _column_end_xy(curve):\r\n    try:\r\n        p0 = curve.GetEndPoint(0)\r\n        p1 = curve.GetEndPoint(1)\r\n        return XYZ((p0.X + p1.X) / 2.0, (p0.Y + p1.Y) / 2.0, 0.0)\r\n    except Exception:\r\n        return None\r\n\r\ndef _axis_intersects_solid(axis_curve, solid):\r\n    try:\r\n        sci = solid.IntersectWithCurve(axis_curve, INTERSECT_OPTS)\r\n    except Exception:\r\n        return None\r\n    if sci is None:\r\n        return None\r\n    try:\r\n        n = sci.SegmentCount\r\n    except Exception:\r\n        n = 0\r\n    if n <= 0:\r\n        return None\r\n    zmin = float(\"inf\")\r\n    zmax = float(\"-inf\")\r\n    for i in range(n):\r\n        try:\r\n            seg = sci.GetCurveSegment(i)\r\n        except Exception:\r\n            continue\r\n        if seg is None:\r\n            continue\r\n        try:\r\n            a = seg.GetEndPoint(0)\r\n            b = seg.GetEndPoint(1)\r\n            for p in (a, b):\r\n                if p.Z < zmin: zmin = p.Z\r\n                if p.Z > zmax: zmax = p.Z\r\n        except Exception:\r\n            continue\r\n    if zmin == float(\"inf\"):\r\n        return None\r\n    return (zmin, zmax)\r\n\r\ndef _existing_target_on_other_end(col, target_id, base_or_top):\r\n    other_end = 1 if base_or_top == 0 else 0\r\n    try:\r\n        other = ColumnAttachment.GetColumnAttachment(col, other_end)\r\n    except Exception:\r\n        return None\r\n    if other is None:\r\n        return None\r\n    try:\r\n        other_tid = other.TargetId\r\n        if other_tid is None:\r\n            other.Dispose()\r\n            return None\r\n        try:\r\n            same = _id_int(other_tid) == _id_int(target_id)\r\n        except Exception:\r\n            same = int(other_tid) == int(target_id)\r\n        if same:\r\n            return other\r\n        other.Dispose()\r\n    except Exception:\r\n        try: other.Dispose()\r\n        except Exception: pass\r\n    return None\r\n\r\ndef _floor_key(floor):\r\n    try:\r\n        return _id_int(floor.Id)\r\n    except Exception:\r\n        try:\r\n            return int(floor.Id)\r\n        except Exception:\r\n            return id(floor)\r\n\r\ndef _floor_z_range(solids, fb, end_z):\r\n    zmins, zmaxs = [], []\r\n    for s in solids:\r\n        zr = _solid_z_range(s)\r\n        if zr is None:\r\n            continue\r\n        zmins.append(zr[0])\r\n        zmaxs.append(zr[1])\r\n    if zmins:\r\n        floor_zmin = min(zmins)\r\n        floor_zmax = max(zmaxs)\r\n    else:\r\n        floor_zmin = end_z - 0.1\r\n        floor_zmax = end_z + 0.1\r\n    if fb is not None and (fb.Min.Z != 0 or fb.Max.Z != 0):\r\n        try:\r\n            floor_zmin = min(floor_zmin, fb.Min.Z)\r\n            floor_zmax = max(floor_zmax, fb.Max.Z)\r\n        except Exception:\r\n            pass\r\n    return floor_zmin, floor_zmax\r\n\r\ndef _floor_xy_distance(fb, end_xy):\r\n    if fb is None:\r\n        return float(\"inf\")\r\n    cx, cy = end_xy.X, end_xy.Y\r\n    dx = 0.0\r\n    if cx < fb.Min.X: dx = fb.Min.X - cx\r\n    elif cx > fb.Max.X: dx = cx - fb.Max.X\r\n    dy = 0.0\r\n    if cy < fb.Min.Y: dy = fb.Min.Y - cy\r\n    elif cy > fb.Max.Y: dy = cy - fb.Max.Y\r\n    return dx * dx + dy * dy\r\n\r\ndef _floor_has_geometric_hit(solids, axis):\r\n    for s in solids:\r\n        if _axis_intersects_solid(axis, s) is not None:\r\n            return True\r\n    return False\r\n\r\ndef _short(msg):\r\n    \"\"\"Strip the 'Column N end: ' prefix from an attach-end message so\r\n    the success/partial/fail list reads cleanly.\"\"\"\r\n    if not msg:\r\n        return \"\"\r\n    parts = msg.split(\": \", 1)\r\n    if len(parts) == 2 and parts[0].startswith(\"Column \"):\r\n        return parts[1]\r\n    return msg\r\n\r\ndef _attach_end(col, base_or_top, label, floor_cache, solids_cache):\r\n    if not ColumnAttachment.IsValidColumn(col):\r\n        return \"skip\", \"{0}: column does not support attachments\".format(label)\r\n\r\n    existing = ColumnAttachment.GetColumnAttachment(col, base_or_top)\r\n    if existing is not None:\r\n        try:\r\n            target_id = existing.TargetId\r\n            need_update = (\r\n                existing.Justification != JUSTIFICATION\r\n                or existing.CutStyle != CUT_STYLE\r\n            )\r\n            if not need_update:\r\n                existing.Dispose()\r\n                return \"skip\", (\"{0}: already attached with correct \"\r\n                                \"justification + cut style\").format(label)\r\n            if existing.Justification != JUSTIFICATION:\r\n                existing.SetJustification(JUSTIFICATION)\r\n            if existing.CutStyle != CUT_STYLE:\r\n                existing.SetCutStyle(CUT_STYLE)\r\n            existing.Dispose()\r\n            return \"ok\", (\"{0}: updated existing attachment (target id {1})\").format(\r\n                label, _id_str(target_id))\r\n        except Exception as ex:\r\n            try: existing.Dispose()\r\n            except Exception: pass\r\n            return \"err\", (\"{0}: failed updating existing attachment -> {1}\").format(\r\n                label, ex)\r\n\r\n    end_bip = (BuiltInParameter.FAMILY_BASE_LEVEL_PARAM if base_or_top == 0\r\n               else BuiltInParameter.FAMILY_TOP_LEVEL_PARAM)\r\n    end_label = \"base\" if base_or_top == 0 else \"top\"\r\n    try:\r\n        end_level_id = col.get_Parameter(end_bip).AsElementId()\r\n    except Exception:\r\n        return \"err\", \"{0}: column has no hosted {1} level\".format(label, end_label)\r\n    if end_level_id is None:\r\n        return \"err\", \"{0}: column has no hosted {1} level\".format(label, end_label)\r\n    try:\r\n        end_level_int = _id_int(end_level_id)\r\n    except Exception:\r\n        try:\r\n            end_level_int = int(end_level_id)\r\n        except Exception:\r\n            return \"err\", \"{0}: column end level id unreadable\".format(label)\r\n    end_level_name = _level_name(end_level_id)\r\n\r\n    axis = _column_axis_curve(col)\r\n    if axis is None:\r\n        return \"err\", \"{0}: column axis curve unreadable\".format(label)\r\n    end_z = _column_end_z(axis, base_or_top)\r\n    if end_z is None:\r\n        return \"err\", \"{0}: column end Z unreadable\".format(label)\r\n    end_xy = _column_end_xy(axis) or XYZ(0, 0, 0)\r\n\r\n    candidates = floor_cache.get(end_level_int, [])\r\n    if not candidates:\r\n        return \"err\", (\"{0}: no structural Floor on level '{1}' \"\r\n                       \"(Z={2:.2f})\").format(\r\n            label, end_level_name, end_z)\r\n\r\n    scored = []\r\n    for floor in candidates:\r\n        fk = _floor_key(floor)\r\n        if fk in solids_cache:\r\n            solids = solids_cache[fk]\r\n        else:\r\n            solids = _collect_solids(floor)\r\n            solids_cache[fk] = solids\r\n        try:\r\n            fb = floor.get_BoundingBox(None)\r\n        except Exception:\r\n            fb = None\r\n        floor_zmin, floor_zmax = _floor_z_range(solids, fb, end_z)\r\n        dxy = _floor_xy_distance(fb, end_xy)\r\n        has_hit = _floor_has_geometric_hit(solids, axis)\r\n        if base_or_top == 0:\r\n            primary = -floor_zmax\r\n        else:\r\n            primary = floor_zmin\r\n        hit_rank = 0 if has_hit else 1\r\n        scored.append(((primary, hit_rank, dxy), floor, dxy, has_hit,\r\n                       floor_zmin, floor_zmax))\r\n\r\n    scored.sort(key=lambda t: t[0])\r\n\r\n    if not scored:\r\n        return \"err\", (\"{0}: no structural Floor on level '{1}' could be \"\r\n                       \"evaluated for the column's {2} end (Z={3:.2f})\").format(\r\n            label, end_level_name, end_label, end_z)\r\n\r\n    best = None\r\n    pick_reason = \"\"\r\n    best_fzmin = None\r\n    best_fzmax = None\r\n    for _, floor, dxy, has_hit, fzmin, fzmax in scored:\r\n        other_existing = _existing_target_on_other_end(col, floor.Id, base_or_top)\r\n        if other_existing is not None:\r\n            try: other_existing.Dispose()\r\n            except Exception: pass\r\n            continue\r\n\r\n        best = floor\r\n        best_fzmin = fzmin\r\n        best_fzmax = fzmax\r\n        if has_hit:\r\n            pick_reason = \"geometric+Z-rank\"\r\n        else:\r\n            pick_reason = \"Z-rank (no solid hit, dxy={0:.2f})\".format(dxy ** 0.5)\r\n        break\r\n\r\n    if best is None:\r\n        # Every ranked candidate is already attached to the other end.\r\n        # If the column's Top Level equals its Base Level, this is the\r\n        # expected API rejection - tell the user exactly what to fix.\r\n        try:\r\n            base_lvl_id = col.get_Parameter(\r\n                BuiltInParameter.FAMILY_BASE_LEVEL_PARAM).AsElementId()\r\n            top_lvl_id = col.get_Parameter(\r\n                BuiltInParameter.FAMILY_TOP_LEVEL_PARAM).AsElementId()\r\n            base_lvl_int = _id_int(base_lvl_id) if base_lvl_id else -1\r\n            top_lvl_int = _id_int(top_lvl_id) if top_lvl_id else -1\r\n        except Exception:\r\n            base_lvl_int = -1\r\n            top_lvl_int = -1\r\n        if (base_or_top == TOP and base_lvl_int == top_lvl_int\r\n                and base_lvl_int >= 0):\r\n            return \"fail\", (\r\n                \"{0}: column has the SAME host level for base and top \"\r\n                \"(both '{1}'). Revit does not allow the same floor to be \"\r\n                \"attached to both ends of one column. Fix: set the \"\r\n                \"column's Top Level to the level above this one in the \"\r\n                \"model, then re-run.\").format(label, end_level_name)\r\n        return \"fail\", (\"{0}: all {1} structural Floor(s) on level '{2}' \"\r\n                        \"are already attached to the column's other end\").format(\r\n            label, len(scored), end_level_name)\r\n\r\n    slanted = _is_slanted(col)\r\n    try:\r\n        valid = (ColumnAttachment.IsValidTarget(slanted, best)\r\n                 if slanted else\r\n                 ColumnAttachment.IsValidTarget(col, best))\r\n    except Exception as ex:\r\n        return \"err\", \"{0}: IsValidTarget raised -> {1}\".format(label, ex)\r\n    if not valid:\r\n        return \"err\", \"{0}: target '{1}' (id {2}) not valid for attachment\".format(\r\n            label, best.Name, _id_str(best.Id))\r\n\r\n    try:\r\n        ColumnAttachment.AddColumnAttachment(\r\n            doc, col, best, base_or_top,\r\n            CUT_STYLE, JUSTIFICATION, ATTACH_OFFSET,\r\n        )\r\n        zr = (\"{0:.2f}..{1:.2f}\".format(best_fzmin, best_fzmax)\r\n              if best_fzmin is not None and best_fzmax is not None\r\n              else \"n/a\")\r\n        return \"ok\", (\"{0}: attached to '{1}' (id {2}) on level '{3}' \"\r\n                      \"[{4}, floor-Z {5}]\").format(\r\n            label, best.Name, _id_str(best.Id), end_level_name,\r\n            pick_reason, zr)\r\n    except Exception as ex:\r\n        msg = str(ex)\r\n        if \"already has an attachment to target\" in msg:\r\n            return \"skip\", (\"{0}: target '{1}' (id {2}) already attached \"\r\n                            \"elsewhere on the column\").format(\r\n                label, best.Name, _id_str(best.Id))\r\n        return \"err\", \"{0}: AddColumnAttachment -> {1}\".format(label, ex)\r\n\r\n# ---------------------------------------------------------------------------\r\n# Main\r\n# ---------------------------------------------------------------------------\r\ntry:\r\n    TransactionManager.Instance.EnsureInTransaction(doc)\r\n\r\n    all_floors = list(FilteredElementCollector(doc)\r\n                      .OfCategory(BuiltInCategory.OST_Floors)\r\n                      .WhereElementIsNotElementType())\r\n    structural_floors = [f for f in all_floors if _is_structural_floor(f)]\r\n    floor_cache = {}\r\n    for f in structural_floors:\r\n        try:\r\n            fli = _level_id_int(f, BuiltInParameter.LEVEL_PARAM)\r\n            if fli < 0:\r\n                continue\r\n            floor_cache.setdefault(fli, []).append(f)\r\n        except Exception:\r\n            continue\r\n\r\n    solids_cache = {}\r\n\r\n    all_columns = list(FilteredElementCollector(doc)\r\n                        .OfCategory(BuiltInCategory.OST_StructuralColumns)\r\n                        .WhereElementIsNotElementType())\r\n\r\n    total_columns = len(all_columns)\r\n    total_levels = len(floor_cache)\r\n    total_structural_floors = sum(len(v) for v in floor_cache.values())\r\n\r\n    funnels = {\r\n        \"demolished\": 0, \"in_group\": 0, \"pinned\": 0,\r\n        \"non_family_instance\": 0,\r\n        \"processed\": 0,\r\n    }\r\n    column_states = {}\r\n    pick_breakdown = {\"geometric\": 0, \"Z-fallback\": 0}\r\n\r\n    for col in all_columns:\r\n        if _is_demolished(col):\r\n            funnels[\"demolished\"] += 1\r\n            continue\r\n        if _is_in_group(col):\r\n            funnels[\"in_group\"] += 1\r\n            continue\r\n        if _is_pinned(col):\r\n            funnels[\"pinned\"] += 1\r\n            continue\r\n        if not isinstance(col, FamilyInstance):\r\n            funnels[\"non_family_instance\"] += 1\r\n            continue\r\n\r\n        funnels[\"processed\"] += 1\r\n        col_id = _id_str(col.Id)\r\n        column_states[col_id] = [None, None]\r\n        for base_or_top, end_label in ((0, \"base\"), (1, \"top\")):\r\n            status, msg = _attach_end(\r\n                col, base_or_top,\r\n                \"{0} {1}\".format(col_id, end_label),\r\n                floor_cache, solids_cache)\r\n            column_states[col_id][base_or_top] = (status, msg)\r\n            if status == \"ok\" and \"geometric\" in msg:\r\n                pick_breakdown[\"geometric\"] += 1\r\n            elif status == \"ok\":\r\n                pick_breakdown[\"Z-fallback\"] += 1\r\n\r\n    for col_id, (base_state, top_state) in column_states.items():\r\n        base_status = base_state[0] if base_state else \"skip\"\r\n        top_status = top_state[0] if top_state else \"skip\"\r\n        base_msg = base_state[1] if base_state else \"\"\r\n        top_msg = top_state[1] if top_state else \"\"\r\n\r\n        if base_status == \"err\" or top_status == \"err\":\r\n            errors.append(\"Column {0}: {1}  |  {2}\".format(\r\n                col_id, base_msg, top_msg))\r\n            continue\r\n\r\n        both_ok = (base_status == \"ok\" and top_status == \"ok\")\r\n        one_ok = (base_status == \"ok\") != (top_status == \"ok\")\r\n\r\n        if both_ok:\r\n            successes.append(\"Column {0}  base: {1}  |  top: {2}\".format(\r\n                col_id, _short(base_msg), _short(top_msg)))\r\n        elif one_ok:\r\n            partials.append(\r\n                \"Column {0}  attached end: {1}  |  skipped end: {2}\".format(\r\n                    col_id,\r\n                    \"base\" if base_status == \"ok\" else \"top\",\r\n                    _short(base_msg if top_status == \"ok\" else top_msg)))\r\n        else:\r\n            fails.append(\"Column {0}  base: {1}  |  top: {2}\".format(\r\n                col_id, _short(base_msg), _short(top_msg)))\r\n\r\n    TransactionManager.Instance.TransactionTaskDone()\r\n\r\n    n_success = len(successes)\r\n    n_partial = len(partials)\r\n    n_fail = len(fails)\r\n    n_err = len(errors)\r\n    n_skipped_unprocessed = (\r\n        funnels[\"demolished\"] + funnels[\"in_group\"]\r\n        + funnels[\"pinned\"] + funnels[\"non_family_instance\"])\r\n\r\n    summary = {\r\n        \"total_columns\":         total_columns,\r\n        \"structural_floors\":     total_structural_floors,\r\n        \"structural_levels\":     total_levels,\r\n        \"columns_processed\":     funnels[\"processed\"],\r\n        \"columns_skipped\": {\r\n            \"demolished\":         funnels[\"demolished\"],\r\n            \"in_group\":           funnels[\"in_group\"],\r\n            \"pinned\":             funnels[\"pinned\"],\r\n            \"non_family_instance\": funnels[\"non_family_instance\"],\r\n        },\r\n        \"results\": {\r\n            \"full_success\":   n_success,\r\n            \"partial\":        n_partial,\r\n            \"fail\":           n_fail,\r\n            \"error\":          n_err,\r\n        },\r\n        \"pick_method\":           pick_breakdown,\r\n    }\r\n    warnings.append(\"=\" * 60)\r\n    warnings.append(\"COLUMN ATTACHMENT TOOL - SUMMARY\")\r\n    warnings.append(\"=\" * 60)\r\n    warnings.append(\"Structural columns found : {0}\".format(total_columns))\r\n    warnings.append(\"Structural floors found  : {0} across {1} level(s)\".format(\r\n        total_structural_floors, total_levels))\r\n    warnings.append(\"Columns processed        : {0}  (skipped: {1})\".format(\r\n        funnels[\"processed\"], n_skipped_unprocessed))\r\n    warnings.append(\"\")\r\n    warnings.append(\"RESULTS\")\r\n    warnings.append(\"  Full success (both ends): {0}\".format(n_success))\r\n    warnings.append(\"  Partial (one end only)  : {0}\".format(n_partial))\r\n    warnings.append(\"  Fail (neither end)      : {0}\".format(n_fail))\r\n    warnings.append(\"  Errors (API/runtime)    : {0}\".format(n_err))\r\n    warnings.append(\"\")\r\n    warnings.append(\"PICKING\")\r\n    warnings.append(\"  Geometric hit : {0}\".format(pick_breakdown[\"geometric\"]))\r\n    warnings.append(\"  Z-rank only   : {0}\".format(pick_breakdown[\"Z-fallback\"]))\r\n    warnings.append(\"=\" * 60)\r\n\r\nexcept Exception as ex:\r\n    try:\r\n        TransactionManager.Instance.ForceCloseTransaction()\r\n    except Exception:\r\n        pass\r\n    tb = traceback.format_exc()\r\n    errors.append(\"FATAL: {0}\".format(ex))\r\n    warnings.append(\"TRACEBACK: {0}\".format(tb))\r\n    summary = {\r\n        \"fatal\": str(ex),\r\n        \"results\": {\"full_success\": 0, \"partial\": 0, \"fail\": 0, \"error\": 1},\r\n    }\r\n\r\nOUT = {\r\n    \"summary\":   summary,\r\n    \"successes\": successes,\r\n    \"partials\":  partials,\r\n    \"fails\":     fails,\r\n    \"errors\":    errors,\r\n    \"warnings\":  warnings,\r\n}",
+      "Engine": "CPython3",
+      "VariableInputPorts": true,
+      "Id": "3240ce92acb6456595af1796146ee7b3",
+      "NodeType": "PythonScriptNode",
+      "Inputs": [
+        {
+          "Id": "1a42c4e136c94eb6b475e1296637b5c0",
+          "Name": "IN[0]",
+          "Description": "Input #0",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Outputs": [
+        {
+          "Id": "cce972f3e9f84190b35e890641a0904c",
+          "Name": "OUT",
+          "Description": "Result of the python script",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Runs an embedded Python script."
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Watch, CoreNodeModels",
+      "WatchWidth": 892.0,
+      "WatchHeight": 537.0,
+      "Id": "198e348ccde74a0192a6fc127da392a1",
+      "NodeType": "ExtensionNode",
+      "Inputs": [
+        {
+          "Id": "602c771fdb054f4e986a9d73d2929f47",
+          "Name": "",
+          "Description": "Node to show output from",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Outputs": [
+        {
+          "Id": "f97a376f69d2463f834ee4fe1ea8d91a",
+          "Name": "",
+          "Description": "Node output",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Visualizes a node's output"
+    }
+  ],
+  "Connectors": [
+    {
+      "Start": "cce972f3e9f84190b35e890641a0904c",
+      "End": "602c771fdb054f4e986a9d73d2929f47",
+      "Id": "8dc4bc3bbf534f689efff11a653008e9",
+      "IsHidden": "False"
+    }
+  ],
+  "Dependencies": [],
+  "NodeLibraryDependencies": [],
+  "EnableLegacyPolyCurveBehavior": true,
+  "Thumbnail": "",
+  "GraphDocumentationURL": null,
+  "ExtensionWorkspaceData": [
+    {
+      "ExtensionGuid": "28992e1d-abb9-417f-8b1b-05e053bee670",
+      "Name": "Properties",
+      "Version": "3.3",
+      "Data": {}
+    },
+    {
+      "ExtensionGuid": "DFBD9CC0-DB40-457A-939E-8C8555555A9D",
+      "Name": "Generative Design",
+      "Version": "8.2",
+      "Data": {}
+    }
+  ],
+  "Author": "Angus O (aoarchi)",
+  "Linting": {
+    "activeLinter": "None",
+    "activeLinterId": "7b75fb44-43fd-4631-a878-29f4d5d8399a",
+    "warningCount": 0,
+    "errorCount": 0
+  },
+  "Bindings": [],
+  "View": {
+    "Dynamo": {
+      "ScaleFactor": 1.0,
+      "HasRunWithoutCrash": true,
+      "IsVisibleInDynamoLibrary": true,
+      "Version": "3.3.0.6316",
+      "RunType": "Manual",
+      "RunPeriod": "1000"
+    },
+    "Camera": {
+      "Name": "_Background Preview",
+      "EyeX": -17.0,
+      "EyeY": 24.0,
+      "EyeZ": 50.0,
+      "LookX": 12.0,
+      "LookY": -13.0,
+      "LookZ": -58.0,
+      "UpX": 0.0,
+      "UpY": 1.0,
+      "UpZ": 0.0
+    },
+    "ConnectorPins": [],
+    "NodeViews": [
+      {
+        "Id": "3240ce92acb6456595af1796146ee7b3",
+        "Name": "Automatic Structural Column Join",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 63.7415094814595,
+        "Y": 213.0
+      },
+      {
+        "Id": "198e348ccde74a0192a6fc127da392a1",
+        "Name": "Watch",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": true,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 465.8415012010065,
+        "Y": 214.98517577431505
+      }
+    ],
+    "Annotations": [],
+    "X": -371.63069581073347,
+    "Y": -156.00825434910496,
+    "Zoom": 1.0185837803133078
+  }
+}

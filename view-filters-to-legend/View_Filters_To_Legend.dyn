@@ -1,0 +1,330 @@
+{
+  "Uuid": "b26aad90-3f22-414a-b0a4-98c71d737b15",
+  "IsCustomNode": false,
+  "Description": "Builds a legend of a view's filters: one colour swatch and one label per visible filter, matched to its overrides, in a new Legend view at the same scale.",
+  "Name": "View_To_Legend",
+  "ElementResolver": {
+    "ResolutionMap": {}
+  },
+  "Inputs": [
+    {
+      "Id": "39d3938c9e96468b8bd74c045abdce47",
+      "Name": "Source view",
+      "Type": "selection",
+      "Type2": "dropdownSelection",
+      "Value": "ao working - filter test",
+      "Description": "All views available in the current document.",
+      "SelectedIndex": 48
+    },
+    {
+      "Id": "733b6310fc164f429329e47f41e01532",
+      "Name": "Title text type",
+      "Type": "string",
+      "Type2": "string",
+      "Value": "3.5mm Arial Narrow Bold",
+      "Description": "A text type name for the title. Created if it is not in the project."
+    },
+    {
+      "Id": "8542161852fa40da994a71b8670cb468",
+      "Name": "Label text type",
+      "Type": "string",
+      "Type2": "string",
+      "Value": "Arial Narrow - 2.5mm",
+      "Description": "A text type name for the labels. Created if it is not in the project."
+    }
+  ],
+  "Outputs": [
+    {
+      "Id": "90a7743924f74bdda795f8c33f4ab3c0",
+      "Name": "Watch",
+      "Type": "unknown",
+      "InitialValue": "",
+      "Description": "Visualizes a node's output"
+    }
+  ],
+  "Nodes": [
+    {
+      "ConcreteType": "DSRevitNodesUI.Views, DSRevitNodesUI",
+      "SelectedIndex": 48,
+      "SelectedString": "ao working - filter test",
+      "Id": "39d3938c9e96468b8bd74c045abdce47",
+      "NodeType": "ExtensionNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "2c2a5b6445ee43278eb0e8e271979eee",
+          "Name": "Views",
+          "Description": "The selected Views",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "All views available in the current document."
+    },
+    {
+      "ConcreteType": "PythonNodeModels.PythonNode, PythonNodeModels",
+      "Code": "\"\"\"\r\nDynamo 2025 / Revit 2025 - Python Script node\r\nCreate Legend Based on View Filters\r\n\r\nIN[0] : Source View - any view with V/G override filters\r\n        (Floor Plan, RCP/Ceiling Plan, Section, Elevation, 3D, Drafting...).\r\n        Use a \"Select Model Element\" node to pick it.\r\n\r\nIN[1] : Legend View (optional) - an existing empty Legend view to populate.\r\n        If left empty, the script auto-creates one named \"Legend - <Source View Name>\".\r\n\r\nIN[2] : Title Text Type (optional) - a TextNoteType to use for the legend title.\r\n        Accepts a TextNoteType element, an ElementId, or a type name string.\r\n        If empty, the script creates a type sized to TITLE_TEXT_SIZE_FT (~1/2\" printed).\r\n\r\nIN[3] : Label Text Type (optional) - a TextNoteType to use for the filter labels.\r\n        Same accepted formats as IN[2]. If empty, creates a type sized to\r\n        LABEL_TEXT_SIZE_FT (~1/4\" printed).\r\n\r\nOUT   : {\"legend_view\": View, \"regions\": [...], \"notes\": [...], \"warnings\": [...]}\r\n\r\nWhat this script does:\r\n  1. Reads the filters applied to IN[0]'s view (or its view template).\r\n  2. Auto-creates (or reuses) a Legend view, matching the source view's scale.\r\n  3. For each visible filter, places a FilledRegion swatch and a TextNote\r\n     label with the filter's name. Each swatch is coloured per-instance to\r\n     match the source filter's surface/cut pattern colour. Labels are\r\n     vertically centred against their swatches.\r\n  4. Adds an \"LEGEND - <VIEW NAME>\" title (all caps) with a heavy underline\r\n     positioned below the title.\r\n\"\"\"\r\ndef _id_int(eid):\r\n    \"\"\"An ElementId as an integer: ElementId.Value (64-bit) since Revit 2024, as IntegerValue is deprecated.\"\"\"\r\n    try:\r\n        return int(eid.Value)\r\n    except AttributeError:\r\n        return int(eid.IntegerValue)\r\n\r\n\r\nimport clr\r\nimport traceback\r\nclr.AddReference('RevitAPI')\r\nclr.AddReference('RevitServices')\r\nclr.AddReference('RevitNodes')\r\n\r\nimport Revit\r\nclr.ImportExtensions(Revit.Elements)\r\nclr.ImportExtensions(Revit.GeometryConversion)\r\n\r\nfrom RevitServices.Persistence import DocumentManager\r\nfrom RevitServices.Transactions import TransactionManager\r\n\r\nfrom Autodesk.Revit.DB import (\r\n    FilteredElementCollector, FilledRegionType, FilledRegion, FillPatternElement,\r\n    FillPatternTarget, CurveLoop, CurveElement, Line, XYZ, TextNote, TextNoteType, DetailLine,\r\n    ElementId, BuiltInCategory, BuiltInParameter, ElementTypeGroup, GraphicsStyleType,\r\n    View, ViewType, ViewFamily, ViewFamilyType, ViewDrafting, ViewDuplicateOption,\r\n    Element, Color, OverrideGraphicSettings,\r\n)\r\nfrom System.Collections.Generic import List\r\n\r\ndoc = DocumentManager.Instance.CurrentDBDocument\r\n\r\n# ---------------------------------------------------------------------------\r\n# Inputs\r\n# ---------------------------------------------------------------------------\r\n\r\nsource_view = UnwrapElement(IN[0]) if IN[0] is not None else None\r\nlegend_view_in = UnwrapElement(IN[1]) if len(IN) > 1 and IN[1] is not None else None\r\ntitle_type_in  = IN[2] if len(IN) > 2 else None\r\nlabel_type_in  = IN[3] if len(IN) > 3 else None\r\n\r\nwarnings = []\r\ncreated_regions = []\r\ncreated_notes = []\r\n\r\n# ---------------------------------------------------------------------------\r\n# Sizing constants\r\n# ---------------------------------------------------------------------------\r\n\r\nSWATCH_PAPER_IN        = 0.30\r\nTEXT_GAP_PAPER_IN      = 0.10\r\nROW_GAP_PAPER_IN       = 0.50\r\nGAP_AFTER_TITLE_IN     = 0.20\r\nUNDERLINE_GAP_PAPER_IN = 0.05\r\nTITLE_TEXT_SIZE_FT     = 0.04167\r\nLABEL_TEXT_SIZE_FT     = 0.02083\r\n\r\ndef paper_in_to_model_ft(paper_inches, view_scale):\r\n    return (paper_inches / 12.0) * view_scale\r\n\r\n# ---------------------------------------------------------------------------\r\n# Helpers\r\n# ---------------------------------------------------------------------------\r\n\r\ndef get_effective_filter_view(view):\r\n    tid = view.ViewTemplateId\r\n    if tid is not None and tid != ElementId.InvalidElementId:\r\n        tpl = doc.GetElement(tid)\r\n        if tpl is not None:\r\n            return tpl\r\n    return view\r\n\r\ndef get_solid_fill_pattern_id():\r\n    for fp in FilteredElementCollector(doc).OfClass(FillPatternElement):\r\n        p = fp.GetFillPattern()\r\n        if p.IsSolidFill and p.Target == FillPatternTarget.Drafting:\r\n            return fp.Id\r\n    return ElementId.InvalidElementId\r\n\r\ndef get_filter_color(filter_source, fid):\r\n    overrides = filter_source.GetFilterOverrides(fid)\r\n    surf = overrides.SurfaceForegroundPatternColor\r\n    if surf is not None and surf.IsValid:\r\n        return surf\r\n    cut = overrides.CutForegroundPatternColor\r\n    if cut is not None and cut.IsValid:\r\n        return cut\r\n    return None\r\n\r\ndef get_or_create_filled_region_type(base_type, name):\r\n    for t in FilteredElementCollector(doc).OfClass(FilledRegionType):\r\n        try:\r\n            n = t.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_NAME)\r\n            if n is not None and n.AsString() == name:\r\n                return t\r\n        except Exception:\r\n            try:\r\n                if t.Name == name:\r\n                    return t\r\n            except Exception:\r\n                continue\r\n    return base_type.Duplicate(name)\r\n\r\ndef unique_view_name(base_name):\r\n    existing = {v.Name for v in FilteredElementCollector(doc).OfClass(View)}\r\n    if base_name not in existing:\r\n        return base_name\r\n    i = 2\r\n    while \"{} ({})\".format(base_name, i) in existing:\r\n        i += 1\r\n    return \"{} ({})\".format(base_name, i)\r\n\r\ndef find_legend_by_name(legend_name):\r\n    for v in FilteredElementCollector(doc).OfClass(View):\r\n        try:\r\n            if v.Name == legend_name and v.ViewType == ViewType.Legend:\r\n                return v\r\n        except Exception:\r\n            continue\r\n    return None\r\n\r\ndef find_existing_legend_view():\r\n    for v in FilteredElementCollector(doc).OfClass(View):\r\n        try:\r\n            if v.ViewType == ViewType.Legend:\r\n                return v\r\n        except Exception:\r\n            continue\r\n    return None\r\n\r\ndef find_drafting_view_family_type_id():\r\n    for vft in FilteredElementCollector(doc).OfClass(ViewFamilyType):\r\n        if vft.ViewFamily == ViewFamily.Drafting:\r\n            return vft.Id\r\n    raise Exception(\r\n        \"No 'Drafting' ViewFamilyType found in the project. \"\r\n        \"Open any drafting view once in the UI to ensure the family type exists, then re-run.\"\r\n    )\r\n\r\ndef find_legend_view_family_type_id():\r\n    for vft in FilteredElementCollector(doc).OfClass(ViewFamilyType):\r\n        if vft.ViewFamily == ViewFamily.Legend:\r\n            return vft.Id\r\n    raise Exception(\r\n        \"No 'Legend' ViewFamilyType found in the project. \"\r\n        \"Open a Legend view once in the UI to create the family type, then re-run.\"\r\n    )\r\n\r\ndef create_legend_view(legend_name):\r\n    seed = find_existing_legend_view()\r\n    if seed is not None:\r\n        try:\r\n            new_id = seed.Duplicate(ViewDuplicateOption.Duplicate)\r\n            new_v = doc.GetElement(new_id)\r\n            try:\r\n                new_v.Name = legend_name\r\n            except Exception as ex:\r\n                warnings.append(\"Duplicated legend could not be renamed: {}.\".format(ex))\r\n            return new_v\r\n        except Exception as ex:\r\n            warnings.append(\r\n                \"Tried to duplicate an existing Legend view but failed: {}. \"\r\n                \"Falling back to creating a Drafting view.\".format(ex)\r\n            )\r\n\r\n    drafting_vft_id = find_drafting_view_family_type_id()\r\n    v = ViewDrafting.Create(doc, drafting_vft_id)\r\n\r\n    try:\r\n        legend_vft_id = find_legend_view_family_type_id()\r\n        converted = False\r\n        try:\r\n            Element.ChangeTypeId(v, legend_vft_id)\r\n            converted = True\r\n        except Exception:\r\n            pass\r\n        if not converted:\r\n            try:\r\n                import clr\r\n                method = clr.GetClrType(Element).GetMethod(\r\n                    'ChangeTypeId', [clr.GetClrType(ElementId)])\r\n                if method is not None:\r\n                    method.Invoke(v, [legend_vft_id])\r\n                    converted = True\r\n            except Exception:\r\n                pass\r\n        if not converted:\r\n            warnings.append(\r\n                \"Created the view as a Drafting view (not a Legend). \"\r\n                \"To enable automatic Legend creation: open the Revit UI and \"\r\n                \"create one Legend view manually (View > New > Legend View). \"\r\n                \"From then on, this script will duplicate it. \"\r\n                \"Re-classify this view manually via Properties > Type Selector \"\r\n                \"> Legend family type.\"\r\n            )\r\n    except Exception as ex:\r\n        warnings.append(\"Legend view family type lookup failed: {}.\".format(ex))\r\n\r\n    try:\r\n        v.Name = legend_name\r\n    except Exception as ex:\r\n        warnings.append(\"Could not rename view to '{}' ({}). Using default name.\".format(\r\n            legend_name, ex))\r\n    return v\r\n\r\ndef clear_previous_content(legend_view):\r\n    \"\"\"Delete filled regions, text notes, and detail lines this script previously\r\n    placed in the view, so re-runs don't stack duplicates.\r\n\r\n    In Revit 2025, OfClass(DetailLine) throws because DetailLine is abstract\r\n    in the native object model. The error message recommends OfClass(CurveElement)\r\n    then filtering for the type we want.\"\"\"\r\n    ids = []\r\n    ids += [e.Id for e in FilteredElementCollector(doc, legend_view.Id).OfClass(FilledRegion)]\r\n    ids += [e.Id for e in FilteredElementCollector(doc, legend_view.Id).OfClass(TextNote)]\r\n    for e in FilteredElementCollector(doc, legend_view.Id).OfClass(CurveElement):\r\n        try:\r\n            if e is not None and isinstance(e, DetailLine):\r\n                ids.append(e.Id)\r\n        except Exception:\r\n            continue\r\n    if ids:\r\n        doc.Delete(List[ElementId](ids))\r\n\r\ndef find_wide_lines_style():\r\n    lines_cat = doc.Settings.Categories.get_Item(BuiltInCategory.OST_Lines)\r\n    if lines_cat is None:\r\n        return None\r\n    for sub in lines_cat.SubCategories:\r\n        if \"wide\" in sub.Name.lower():\r\n            try:\r\n                return sub.GetGraphicsStyle(GraphicsStyleType.Projection)\r\n            except Exception:\r\n                try:\r\n                    return sub.GetGraphicsStyle(GraphicsStyleType.Cut)\r\n                except Exception:\r\n                    return None\r\n    return None\r\n\r\ndef safe_type_name_text(text_type):\r\n    try:\r\n        p = text_type.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_NAME)\r\n        if p is not None:\r\n            return p.AsString()\r\n    except Exception:\r\n        pass\r\n    try:\r\n        return text_type.Name\r\n    except Exception:\r\n        return None\r\n\r\ndef resolve_text_type_input(value, fallback_text_size_ft):\r\n    if value is None:\r\n        return get_or_create_text_type(fallback_text_size_ft), \"fallback-created\"\r\n    try:\r\n        if hasattr(value, \"Id\") and not isinstance(value, str):\r\n            if type(value).__name__ == \"ElementId\":\r\n                el = doc.GetElement(value)\r\n                if el is not None and isinstance(el, TextNoteType):\r\n                    return value, \"element-id\"\r\n                raise Exception(\"ElementId {} is not a TextNoteType\".format(_id_int(value)))\r\n            try:\r\n                return value.Id, \"element\"\r\n            except Exception:\r\n                pass\r\n        if isinstance(value, str):\r\n            s = value.strip()\r\n            try:\r\n                eid = ElementId(int(s))\r\n                el = doc.GetElement(eid)\r\n                if el is not None and isinstance(el, TextNoteType):\r\n                    return eid, \"name-as-id\"\r\n            except Exception:\r\n                pass\r\n            for t in FilteredElementCollector(doc).OfClass(TextNoteType):\r\n                if safe_type_name_text(t) == s:\r\n                    return t.Id, \"name-lookup\"\r\n            for t in FilteredElementCollector(doc).OfClass(TextNoteType):\r\n                try:\r\n                    fam = t.Family\r\n                    if fam and fam.Name == s:\r\n                        return t.Id, \"family-name-lookup\"\r\n                except Exception:\r\n                    continue\r\n            raise Exception(\r\n                \"Could not find a TextNoteType matching '{}'. \"\r\n                \"Pass a TextNoteType element, an ElementId, or a type name.\".format(s)\r\n            )\r\n    except Exception as ex:\r\n        warnings.append(\r\n            \"Could not resolve the supplied text type ({}). \"\r\n            \"Falling back to an auto-created type of size {}in.\".format(\r\n                ex, fallback_text_size_ft)\r\n        )\r\n        return get_or_create_text_type(fallback_text_size_ft), \"fallback-created\"\r\n    return get_or_create_text_type(fallback_text_size_ft), \"fallback-created\"\r\n\r\ndef get_or_create_text_type(text_size_ft):\r\n    base_type = None\r\n    try:\r\n        tid = doc.GetDefaultElementTypeId(ElementTypeGroup.TextNoteType)\r\n        if tid is not None and tid != ElementId.InvalidElementId:\r\n            base_type = doc.GetElement(tid)\r\n    except Exception:\r\n        pass\r\n    if base_type is None:\r\n        for t in FilteredElementCollector(doc).OfClass(TextNoteType):\r\n            base_type = t\r\n            break\r\n    if base_type is None:\r\n        raise Exception(\"No TextNoteType exists in the project.\")\r\n\r\n    cached_name = \"Legend - TextNoteType - {}in\".format(round(text_size_ft * 12, 4))\r\n\r\n    for t in FilteredElementCollector(doc).OfClass(TextNoteType):\r\n        try:\r\n            n = t.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_NAME)\r\n            if n is not None and n.AsString() == cached_name:\r\n                return t.Id\r\n        except Exception:\r\n            try:\r\n                if t.Name == cached_name:\r\n                    return t.Id\r\n            except Exception:\r\n                continue\r\n\r\n    new_t = base_type.Duplicate(cached_name)\r\n    try:\r\n        size_param = new_t.get_Parameter(BuiltInParameter.TEXT_SIZE)\r\n        if size_param is not None and not size_param.IsReadOnly:\r\n            size_param.Set(text_size_ft)\r\n    except Exception:\r\n        pass\r\n    return new_t.Id\r\n\r\n# ---------------------------------------------------------------------------\r\n# Main\r\n# ---------------------------------------------------------------------------\r\n\r\nTransactionManager.Instance.EnsureInTransaction(doc)\r\n\r\ntry:\r\n    if source_view is None:\r\n        raise Exception(\"A source view is required (IN[0]).\")\r\n\r\n    if source_view.ViewType in (ViewType.Legend, ViewType.Schedule, ViewType.DrawingSheet):\r\n        raise Exception(\"'{}' is a {} view and does not support V/G override filters.\".format(\r\n            source_view.Name, source_view.ViewType))\r\n\r\n    filter_source = get_effective_filter_view(source_view)\r\n    filter_ids = list(filter_source.GetFilters())\r\n\r\n    solid_pattern_id = get_solid_fill_pattern_id()\r\n    if solid_pattern_id == ElementId.InvalidElementId:\r\n        raise Exception(\"No solid fill drafting pattern found in the project.\")\r\n\r\n    base_type = FilteredElementCollector(doc).OfClass(FilledRegionType).FirstElement()\r\n    if base_type is None:\r\n        raise Exception(\"No FilledRegionType exists in the project to duplicate from.\")\r\n\r\n    rows = []\r\n    for fid in filter_ids:\r\n        if not filter_source.GetFilterVisibility(fid):\r\n            continue\r\n        color = get_filter_color(filter_source, fid)\r\n        if color is None:\r\n            continue\r\n        flt_elem = doc.GetElement(fid)\r\n        rows.append((flt_elem.Name, color))\r\n\r\n    if not rows:\r\n        warnings.append(\"No visible filters with a colour override were found on '{}'.\".format(\r\n            source_view.Name))\r\n\r\n    legend_name = \"Legend - {}\".format(source_view.Name)\r\n    if legend_view_in is not None:\r\n        if legend_view_in.ViewType != ViewType.Legend:\r\n            raise Exception(\"IN[1] must be a Legend view; got {}.\".format(legend_view_in.ViewType))\r\n        legend_view = legend_view_in\r\n        reused_user_view = True\r\n    else:\r\n        legend_view = find_legend_by_name(legend_name)\r\n        if legend_view is None:\r\n            legend_view = create_legend_view(unique_view_name(legend_name))\r\n            reused_user_view = False\r\n        else:\r\n            clear_previous_content(legend_view)\r\n            reused_user_view = False\r\n\r\n    if not reused_user_view:\r\n        try:\r\n            legend_view.Scale = source_view.Scale\r\n        except Exception:\r\n            warnings.append(\"Could not match legend scale to the source view's scale.\")\r\n\r\n    scale = legend_view.Scale if legend_view.Scale else 1\r\n\r\n    swatch_ft          = paper_in_to_model_ft(SWATCH_PAPER_IN, scale)\r\n    text_gap_ft        = paper_in_to_model_ft(TEXT_GAP_PAPER_IN, scale)\r\n    row_gap_ft         = paper_in_to_model_ft(ROW_GAP_PAPER_IN, scale)\r\n    gap_after_title_ft = paper_in_to_model_ft(GAP_AFTER_TITLE_IN, scale)\r\n    underline_gap_ft   = paper_in_to_model_ft(UNDERLINE_GAP_PAPER_IN, scale)\r\n\r\n    title_text = \"LEGEND - {}\".format(source_view.Name).upper()\r\n    title_type_id, _src = resolve_text_type_input(title_type_in, TITLE_TEXT_SIZE_FT)\r\n    if title_type_in is not None and _src == \"fallback-created\":\r\n        warnings.append(\r\n            \"IN[2] (title type) could not be resolved; created a new type instead.\"\r\n        )\r\n\r\n    title_note = TextNote.Create(\r\n        doc, legend_view.Id, XYZ(0, 0, 0), title_text, title_type_id)\r\n    created_notes.append(title_note)\r\n\r\n    try:\r\n        doc.Regenerate()\r\n    except Exception:\r\n        pass\r\n\r\n    title_bbox = title_note.get_BoundingBox(legend_view)\r\n    if title_bbox is None:\r\n        warnings.append(\r\n            \"Could not read the title's bounding box (the view may be in a \"\r\n            \"transient state). Using a default title size for layout - the \"\r\n            \"underline may not align perfectly. Re-running the script usually \"\r\n            \"resolves this.\"\r\n        )\r\n        title_min_y = 0.0\r\n        title_width = 0.5\r\n    else:\r\n        title_min_y = title_bbox.Min.Y\r\n        title_width = title_bbox.Max.X - title_bbox.Min.X\r\n\r\n    underline_y      = title_min_y - underline_gap_ft\r\n    first_row_top_y  = underline_y - gap_after_title_ft\r\n\r\n    label_type_id, _src = resolve_text_type_input(label_type_in, LABEL_TEXT_SIZE_FT)\r\n\r\n    label_text_size_ft = LABEL_TEXT_SIZE_FT\r\n    try:\r\n        label_tt = doc.GetElement(label_type_id)\r\n        if label_tt is not None:\r\n            sp = label_tt.get_Parameter(BuiltInParameter.TEXT_SIZE)\r\n            if sp is not None:\r\n                label_text_size_ft = sp.AsDouble()\r\n    except Exception:\r\n        pass\r\n\r\n    row_widths = []\r\n    for i, (name, color) in enumerate(rows):\r\n        row_top    = first_row_top_y - i * row_gap_ft\r\n        row_bottom = row_top - swatch_ft\r\n\r\n        loop = CurveLoop()\r\n        loop.Append(Line.CreateBound(XYZ(0, row_bottom, 0),  XYZ(swatch_ft, row_bottom, 0)))\r\n        loop.Append(Line.CreateBound(XYZ(swatch_ft, row_bottom, 0), XYZ(swatch_ft, row_top, 0)))\r\n        loop.Append(Line.CreateBound(XYZ(swatch_ft, row_top, 0), XYZ(0, row_top, 0)))\r\n        loop.Append(Line.CreateBound(XYZ(0, row_top, 0), XYZ(0, row_bottom, 0)))\r\n\r\n        fr_type = get_or_create_filled_region_type(base_type, \"Legend - {}\".format(name))\r\n        region = FilledRegion.Create(doc, fr_type.Id, legend_view.Id, [loop])\r\n        created_regions.append(region)\r\n\r\n        try:\r\n            override = OverrideGraphicSettings()\r\n            override.SetSurfaceForegroundPatternColor(color)\r\n            override.SetSurfaceForegroundPatternId(solid_pattern_id)\r\n            legend_view.SetElementOverrides(region.Id, override)\r\n        except Exception as ex:\r\n            warnings.append(\"Could not colour swatch for '{}' ({}).\".format(name, ex))\r\n\r\n        swatch_center_y = (row_top + row_bottom) / 2.0\r\n        text_pt = XYZ(swatch_ft + text_gap_ft, swatch_center_y + label_text_size_ft / 2.0, 0)\r\n        note = TextNote.Create(doc, legend_view.Id, text_pt, name.upper(), label_type_id)\r\n        created_notes.append(note)\r\n\r\n        bbox = note.get_BoundingBox(legend_view)\r\n        row_widths.append((bbox.Max.X - bbox.Min.X) if bbox is not None else (swatch_ft + text_gap_ft))\r\n\r\n    measured_widths = row_widths + [title_width]\r\n    underline_width = max(measured_widths) if measured_widths else swatch_ft\r\n    detail_line = doc.Create.NewDetailCurve(\r\n        legend_view,\r\n        Line.CreateBound(XYZ(0, underline_y, 0), XYZ(underline_width, underline_y, 0))\r\n    )\r\n\r\n    wide_style = find_wide_lines_style()\r\n    if wide_style is not None:\r\n        detail_line.LineStyle = wide_style\r\n    else:\r\n        override = OverrideGraphicSettings()\r\n        override.SetProjectionLineWeight(6)\r\n        legend_view.SetElementOverrides(detail_line.Id, override)\r\n        warnings.append(\"'Wide Lines' subcategory not found - used a heavy line-weight override instead.\")\r\n\r\n    TransactionManager.Instance.TransactionTaskDone()\r\n\r\n    warnings.append(\"Created {} swatch(es) coloured to match the source filters.\".format(len(rows)))\r\n\r\n    try:\r\n        legend_view_out = legend_view.ToDSType(True) if legend_view is not None else None\r\n    except Exception:\r\n        legend_view_out = legend_view\r\n    regions_out = [r.ToDSType(True) for r in created_regions if r is not None]\r\n    notes_out   = [n.ToDSType(True) for n in created_notes   if n is not None]\r\n\r\n    OUT = {\r\n        \"legend_view\": legend_view_out,\r\n        \"regions\":     regions_out,\r\n        \"notes\":       notes_out,\r\n        \"warnings\":    warnings,\r\n    }\r\n\r\nexcept Exception as ex:\r\n    try:\r\n        TransactionManager.Instance.ForceCloseTransaction()\r\n    except Exception:\r\n        pass\r\n    tb = traceback.format_exc()\r\n    warnings.append(\"ERROR: {}\".format(str(ex)))\r\n    warnings.append(\"TRACEBACK: {}\".format(tb))\r\n    OUT = {\"legend_view\": None, \"regions\": [], \"notes\": [], \"warnings\": warnings}",
+      "Engine": "CPython3",
+      "VariableInputPorts": true,
+      "Id": "1bc9558e38eb4b08953e31046ef64158",
+      "NodeType": "PythonScriptNode",
+      "Inputs": [
+        {
+          "Id": "330acd895c3f4cccb3881bb5368c003a",
+          "Name": "IN[0]",
+          "Description": "Input #0",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "58685d74c74c434cbc22e4f155f72711",
+          "Name": "IN[1]",
+          "Description": "Input #1",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "1a3e0c20253048bb9049aafb8807eb68",
+          "Name": "IN[2]",
+          "Description": "Input #2",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "ad98a4d6604f442193b1d6d364b866e3",
+          "Name": "IN[3]",
+          "Description": "Input #3",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Outputs": [
+        {
+          "Id": "ee5198e390704af18b21de2b45c49dd6",
+          "Name": "OUT",
+          "Description": "Result of the python script",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Runs an embedded Python script."
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Watch, CoreNodeModels",
+      "WatchWidth": 1114.0,
+      "WatchHeight": 559.0,
+      "Id": "90a7743924f74bdda795f8c33f4ab3c0",
+      "NodeType": "ExtensionNode",
+      "Inputs": [
+        {
+          "Id": "942442dce0854cebbd9f8b797969b1c0",
+          "Name": "",
+          "Description": "Node to show output from",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Outputs": [
+        {
+          "Id": "0f6fdcc5411743e4b5764960cec377c5",
+          "Name": "",
+          "Description": "Node output",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Visualizes a node's output"
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.StringInput, CoreNodeModels",
+      "Id": "8542161852fa40da994a71b8670cb468",
+      "NodeType": "StringInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "c98171f524ba486b84febc8a27c72dc6",
+          "Name": "",
+          "Description": "String",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Creates a string",
+      "InputValue": "Arial Narrow - 2.5mm"
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.StringInput, CoreNodeModels",
+      "Id": "733b6310fc164f429329e47f41e01532",
+      "NodeType": "StringInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "24360da351fa419090d921bb428e60db",
+          "Name": "",
+          "Description": "String",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Creates a string",
+      "InputValue": "3.5mm Arial Narrow Bold"
+    }
+  ],
+  "Connectors": [
+    {
+      "Start": "2c2a5b6445ee43278eb0e8e271979eee",
+      "End": "330acd895c3f4cccb3881bb5368c003a",
+      "Id": "ada0085fce344993a7613c2bc890caac",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "ee5198e390704af18b21de2b45c49dd6",
+      "End": "942442dce0854cebbd9f8b797969b1c0",
+      "Id": "c9df33b93d504fa699a416d6112a04f8",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "c98171f524ba486b84febc8a27c72dc6",
+      "End": "ad98a4d6604f442193b1d6d364b866e3",
+      "Id": "b83472c7980d43129e7f6f88584fa567",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "24360da351fa419090d921bb428e60db",
+      "End": "1a3e0c20253048bb9049aafb8807eb68",
+      "Id": "4c214b8ef5d2483cb51e6acd6cbf23e7",
+      "IsHidden": "False"
+    }
+  ],
+  "Dependencies": [],
+  "NodeLibraryDependencies": [],
+  "EnableLegacyPolyCurveBehavior": true,
+  "Thumbnail": "",
+  "GraphDocumentationURL": null,
+  "ExtensionWorkspaceData": [
+    {
+      "ExtensionGuid": "28992e1d-abb9-417f-8b1b-05e053bee670",
+      "Name": "Properties",
+      "Version": "3.3",
+      "Data": {}
+    },
+    {
+      "ExtensionGuid": "DFBD9CC0-DB40-457A-939E-8C8555555A9D",
+      "Name": "Generative Design",
+      "Version": "8.2",
+      "Data": {}
+    }
+  ],
+  "Author": "Angus O (aoarchi)",
+  "Linting": {
+    "activeLinter": "None",
+    "activeLinterId": "7b75fb44-43fd-4631-a878-29f4d5d8399a",
+    "warningCount": 0,
+    "errorCount": 0
+  },
+  "Bindings": [],
+  "View": {
+    "Dynamo": {
+      "ScaleFactor": 1.0,
+      "HasRunWithoutCrash": true,
+      "IsVisibleInDynamoLibrary": true,
+      "Version": "3.3.0.6316",
+      "RunType": "Manual",
+      "RunPeriod": "1000"
+    },
+    "Camera": {
+      "Name": "_Background Preview",
+      "EyeX": -17.0,
+      "EyeY": 24.0,
+      "EyeZ": 50.0,
+      "LookX": 12.0,
+      "LookY": -13.0,
+      "LookZ": -58.0,
+      "UpX": 0.0,
+      "UpY": 1.0,
+      "UpZ": 0.0
+    },
+    "ConnectorPins": [],
+    "NodeViews": [
+      {
+        "Id": "39d3938c9e96468b8bd74c045abdce47",
+        "Name": "Source view",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 257.0,
+        "Y": 312.5
+      },
+      {
+        "Id": "1bc9558e38eb4b08953e31046ef64158",
+        "Name": "Legend From View",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 554.1342772729975,
+        "Y": 313.8142209657
+      },
+      {
+        "Id": "90a7743924f74bdda795f8c33f4ab3c0",
+        "Name": "Watch",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": true,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 867.9726385368892,
+        "Y": 314.9285434686399
+      },
+      {
+        "Id": "8542161852fa40da994a71b8670cb468",
+        "Name": "Label text type",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 252.3163248827409,
+        "Y": 610.5223047406932
+      },
+      {
+        "Id": "733b6310fc164f429329e47f41e01532",
+        "Name": "Title text type",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 252.39471983133876,
+        "Y": 465.2500143439343
+      }
+    ],
+    "Annotations": [],
+    "X": -148.75857039800508,
+    "Y": 95.01274402695695,
+    "Zoom": 0.2920261658280782
+  }
+}

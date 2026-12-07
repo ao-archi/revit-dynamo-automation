@@ -1,0 +1,275 @@
+{
+  "Uuid": "74def54b-e951-4173-9b1a-4686a8e8f1e1",
+  "IsCustomNode": false,
+  "Description": "Places each PLAN view of the Excel sheet list on its sheet, centred in the title block and 30 mm up, and applies the chosen viewport type. Views already on a sheet are skipped.",
+  "Name": "Views_onto_Sheets",
+  "ElementResolver": {
+    "ResolutionMap": {}
+  },
+  "Inputs": [
+    {
+      "Id": "745aed7f52c843d9b5b7dbbb800326ae",
+      "Name": "Excel sheet list",
+      "Type": "string",
+      "Type2": "string",
+      "Value": ".\\sheet-list-example.xlsx",
+      "Description": "The same sheet list as graphs 1 and 2."
+    },
+    {
+      "Id": "e2f7ffb9875e438ca019693062b13ca4",
+      "Name": "Viewport type",
+      "Type": "string",
+      "Type2": "string",
+      "Value": "",
+      "Description": "Optional, such as Title w Line. Empty keeps Revit's default."
+    }
+  ],
+  "Outputs": [
+    {
+      "Id": "2c61a1297b2741078b7b872eb02b4f63",
+      "Name": "Creation",
+      "Type": "unknown",
+      "InitialValue": "",
+      "Description": "Visualizes a node's output"
+    }
+  ],
+  "Nodes": [
+    {
+      "ConcreteType": "PythonNodeModels.PythonNode, PythonNodeModels",
+      "Code": "def _id_int(eid):\r\n    \"\"\"An ElementId as an integer: ElementId.Value (64-bit) since Revit 2024, as IntegerValue is deprecated.\"\"\"\r\n    try:\r\n        return int(eid.Value)\r\n    except AttributeError:\r\n        return int(eid.IntegerValue)\r\n\r\nimport clr\r\nclr.AddReference('RevitAPI')\r\nclr.AddReference('RevitServices')\r\nfrom Autodesk.Revit.DB import *\r\nfrom RevitServices.Persistence import DocumentManager\r\nfrom RevitServices.Transactions import TransactionManager\r\nimport zipfile\r\nimport xml.etree.ElementTree as ET\r\n\r\ndoc = DocumentManager.Instance.CurrentDBDocument\r\n\r\nexcel_path = str(IN[0]).strip()\r\n# The viewport type to apply, such as \"Title w Line\". Empty keeps Revit's default type.\r\nviewport_type_name = str(IN[1]).strip() if len(IN) > 1 and IN[1] else \"\"\r\n\r\n# Hard-coded vertical nudge (+30mm up the sheet)\r\nNUDGE_Y_MM = 30.0\r\nMM_TO_FT   = 0.00328084\r\nNUDGE_Y_FT = NUDGE_Y_MM * MM_TO_FT\r\n\r\n# ------------------------------------------------------------------\r\n# 1) Read Excel\r\n# ------------------------------------------------------------------\r\nNS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'\r\nshared = []\r\nsheet_data = []\r\ntry:\r\n    with zipfile.ZipFile(excel_path) as z:\r\n        if 'xl/sharedStrings.xml' in z.namelist():\r\n            for si in ET.parse(z.open('xl/sharedStrings.xml')).findall('.//{%s}si' % NS):\r\n                t = si.find('.//{%s}t' % NS)\r\n                shared.append(t.text if t is not None and t.text else '')\r\n        for row in ET.parse(z.open('xl/worksheets/sheet1.xml')).findall('.//{%s}row' % NS):\r\n            vals = []\r\n            for c in row.findall('{%s}c' % NS):\r\n                v = c.find('{%s}v' % NS)\r\n                if v is None:\r\n                    vals.append('')\r\n                elif c.get('t') == 's':\r\n                    vals.append(shared[int(v.text)])\r\n                else:\r\n                    vals.append(v.text or '')\r\n            if len(vals) >= 2 and vals[0].strip() and vals[1].strip():\r\n                sheet_data.append((vals[0].strip(), vals[1].strip()))\r\nexcept Exception as e:\r\n    OUT = [\"ERROR reading Excel: \" + str(e)]\r\n    raise\r\n\r\n# ------------------------------------------------------------------\r\n# 2) Filter: PLAN rows only\r\n# ------------------------------------------------------------------\r\nplan_rows = [(num, name) for num, name in sheet_data if \"PLAN\" in name.upper()]\r\n\r\n# ------------------------------------------------------------------\r\n# 3) Build lookups\r\n# ------------------------------------------------------------------\r\nsheets_by_number = {s.SheetNumber: s for s in FilteredElementCollector(doc).OfClass(ViewSheet)}\r\n\r\nviews_by_name = {}\r\nfor v in FilteredElementCollector(doc).OfClass(ViewPlan):\r\n    if v and not v.IsTemplate:\r\n        views_by_name.setdefault(v.Name, v)\r\nfor v in FilteredElementCollector(doc).OfClass(ViewSection):\r\n    if v and not v.IsTemplate:\r\n        views_by_name.setdefault(v.Name, v)\r\nfor v in FilteredElementCollector(doc).OfClass(View3D):\r\n    if v and not v.IsTemplate:\r\n        views_by_name.setdefault(v.Name, v)\r\n\r\nalready_placed_view_ids = set()\r\nfor sht in sheets_by_number.values():\r\n    for vp_id in sht.GetAllViewports():\r\n        vp = doc.GetElement(vp_id)\r\n        if isinstance(vp, Viewport):\r\n            already_placed_view_ids.add(_id_int(vp.ViewId))\r\n\r\n# ------------------------------------------------------------------\r\n# 4) Title block detection\r\n# ------------------------------------------------------------------\r\ndef get_titleblock_box(sheet):\r\n    tb_collector = FilteredElementCollector(doc, sheet.Id)\\\r\n        .OfCategory(BuiltInCategory.OST_TitleBlocks)\\\r\n        .OfClass(FamilyInstance)\r\n    for tb in tb_collector:\r\n        if not isinstance(tb, FamilyInstance):\r\n            continue\r\n        bbox = tb.get_BoundingBox(sheet)\r\n        if bbox is None:\r\n            continue\r\n        min_pt, max_pt = bbox.Min, bbox.Max\r\n        cx = (min_pt.X + max_pt.X) / 2.0\r\n        cy = (min_pt.Y + max_pt.Y) / 2.0\r\n        w  = max_pt.X - min_pt.X\r\n        h  = max_pt.Y - min_pt.Y\r\n        return XYZ(cx, cy, 0), w, h\r\n    return None\r\n\r\n# ------------------------------------------------------------------\r\n# 5) Place views onto sheets\r\n# ------------------------------------------------------------------\r\nplaced, skipped, errors = [], [], []\r\nvp_type_id, vp_type_note = None, \"\"\r\n\r\ndef _name(e):\r\n    try:\r\n        return e.Name\r\n    except Exception:\r\n        try:\r\n            return Element.Name.GetValue(e)\r\n        except Exception:\r\n            return \"\"\r\n\r\nTransactionManager.Instance.EnsureInTransaction(doc)\r\n\r\nfor num, name in plan_rows:\r\n    sheet = sheets_by_number.get(num)\r\n    view  = views_by_name.get(name)\r\n\r\n    if sheet is None:\r\n        skipped.append(num + \" - \" + name + \"  (sheet not found)\")\r\n        continue\r\n    if view is None:\r\n        skipped.append(num + \" - \" + name + \"  (view not found)\")\r\n        continue\r\n    if isinstance(view, ViewSheet):\r\n        skipped.append(num + \" - \" + name + \"  (matched name is a sheet)\")\r\n        continue\r\n    if _id_int(view.Id) in already_placed_view_ids:\r\n        skipped.append(num + \" - \" + name + \"  (view already placed)\")\r\n        continue\r\n\r\n    tb_info = get_titleblock_box(sheet)\r\n    if tb_info is None:\r\n        skipped.append(num + \" - \" + name + \"  (no title block found on sheet)\")\r\n        continue\r\n\r\n    centre, tb_w, tb_h = tb_info\r\n    # Hard-coded +30mm up the sheet\r\n    pt = XYZ(centre.X, centre.Y + NUDGE_Y_FT, 0)\r\n\r\n    try:\r\n        vp = Viewport.Create(doc, sheet.Id, view.Id, pt)\r\n        # The viewport type is looked up once, among the types valid for a viewport (so any language of Revit works).\r\n        if viewport_type_name and vp_type_id is None and not vp_type_note:\r\n            for tid in vp.GetValidTypes():\r\n                if _name(doc.GetElement(tid)).strip().lower() == viewport_type_name.lower():\r\n                    vp_type_id = tid\r\n                    break\r\n            if vp_type_id is None:\r\n                vp_type_note = \"Viewport type '\" + viewport_type_name + \"' not found; Revit's default type was kept.\"\r\n        if vp_type_id is not None:\r\n            vp.ChangeTypeId(vp_type_id)\r\n        placed.append(num + \" - \" + name\r\n                      + \"  [Pt: \" + str(round(pt.X, 3)) + \", \" + str(round(pt.Y, 3)) + \"]\")\r\n    except Exception as ex:\r\n        errors.append(num + \" - \" + name + \"  PLACE FAILED: \" + str(ex))\r\n\r\nTransactionManager.Instance.TransactionTaskDone()\r\n\r\nOUT = [str(len(placed)) + \" placed, \"\r\n       + str(len(skipped)) + \" skipped, \"\r\n       + str(len(errors)) + \" errors\",\r\n       \"Placed:\", placed,\r\n       \"Skipped:\", skipped,\r\n       \"Errors:\", errors]\r\nif vp_type_note:\r\n    OUT.insert(1, vp_type_note)\r\n",
+      "Engine": "CPython3",
+      "VariableInputPorts": true,
+      "Id": "e2e87af0f9c3457b807aa421a977571d",
+      "NodeType": "PythonScriptNode",
+      "Inputs": [
+        {
+          "Id": "3deed9c75ae044759f5a5d42b249f0f3",
+          "Name": "IN[0]",
+          "Description": "Input #0",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "d8b334c87df042e0b2ca010691d0f059",
+          "Name": "IN[1]",
+          "Description": "Input #1",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Outputs": [
+        {
+          "Id": "133e94e01bab40afa22ccaa7ab8599c5",
+          "Name": "OUT",
+          "Description": "Result of the python script",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Runs an embedded Python script."
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.Filename, CoreNodeModels",
+      "Id": "745aed7f52c843d9b5b7dbbb800326ae",
+      "NodeType": "ExtensionNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "2eaf3cff2a034f3e80863222b29a0cd8",
+          "Name": "",
+          "Description": "File Path",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Allows you to select a file on the system and returns its file path",
+      "HintPath": "",
+      "InputValue": ".\\sheet-list-example.xlsx"
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Watch, CoreNodeModels",
+      "WatchWidth": 1579.2,
+      "WatchHeight": 1016.8,
+      "Id": "2c61a1297b2741078b7b872eb02b4f63",
+      "NodeType": "ExtensionNode",
+      "Inputs": [
+        {
+          "Id": "012f7c27e28d406388b75b86e0bb699e",
+          "Name": "",
+          "Description": "Node to show output from",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Outputs": [
+        {
+          "Id": "fcf0cc8cb54046078fae0dd05e97aa3d",
+          "Name": "",
+          "Description": "Node output",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Visualizes a node's output"
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.StringInput, CoreNodeModels",
+      "Id": "e2f7ffb9875e438ca019693062b13ca4",
+      "NodeType": "StringInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "87543b7779bc495ba8573cb08bb08b00",
+          "Name": "",
+          "Description": "String",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Creates a string",
+      "InputValue": ""
+    }
+  ],
+  "Connectors": [
+    {
+      "Start": "133e94e01bab40afa22ccaa7ab8599c5",
+      "End": "012f7c27e28d406388b75b86e0bb699e",
+      "Id": "56927f939a3d46ec91ebfa67eb4651e7",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "2eaf3cff2a034f3e80863222b29a0cd8",
+      "End": "3deed9c75ae044759f5a5d42b249f0f3",
+      "Id": "0544edc7bf8e4bc789faa9afd0541dd9",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "87543b7779bc495ba8573cb08bb08b00",
+      "End": "d8b334c87df042e0b2ca010691d0f059",
+      "Id": "3309b014292a4881b7c855d1c2b29a58",
+      "IsHidden": "False"
+    }
+  ],
+  "Dependencies": [],
+  "NodeLibraryDependencies": [
+    {
+      "Name": "sheet-list-example.xlsx",
+      "ReferenceType": "External",
+      "Nodes": [
+        "745aed7f52c843d9b5b7dbbb800326ae"
+      ]
+    }
+  ],
+  "EnableLegacyPolyCurveBehavior": true,
+  "Thumbnail": "",
+  "GraphDocumentationURL": null,
+  "ExtensionWorkspaceData": [
+    {
+      "ExtensionGuid": "28992e1d-abb9-417f-8b1b-05e053bee670",
+      "Name": "Properties",
+      "Version": "3.3",
+      "Data": {}
+    },
+    {
+      "ExtensionGuid": "DFBD9CC0-DB40-457A-939E-8C8555555A9D",
+      "Name": "Generative Design",
+      "Version": "8.2",
+      "Data": {}
+    }
+  ],
+  "Author": "Angus O (aoarchi)",
+  "Linting": {
+    "activeLinter": "None",
+    "activeLinterId": "7b75fb44-43fd-4631-a878-29f4d5d8399a",
+    "warningCount": 0,
+    "errorCount": 0
+  },
+  "Bindings": [],
+  "View": {
+    "Dynamo": {
+      "ScaleFactor": 1.0,
+      "HasRunWithoutCrash": true,
+      "IsVisibleInDynamoLibrary": true,
+      "Version": "3.3.0.6316",
+      "RunType": "Manual",
+      "RunPeriod": "1000"
+    },
+    "Camera": {
+      "Name": "_Background Preview",
+      "EyeX": -17.0,
+      "EyeY": 24.0,
+      "EyeZ": 50.0,
+      "LookX": 12.0,
+      "LookY": -13.0,
+      "LookZ": -58.0,
+      "UpX": 0.0,
+      "UpY": 1.0,
+      "UpZ": 0.0
+    },
+    "ConnectorPins": [],
+    "NodeViews": [
+      {
+        "Id": "e2e87af0f9c3457b807aa421a977571d",
+        "Name": "Views onto Sheets",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 1354.4,
+        "Y": 614.4000000000001
+      },
+      {
+        "Id": "745aed7f52c843d9b5b7dbbb800326ae",
+        "Name": "Excel sheet list",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 720.2161407507627,
+        "Y": 510.3850601288857
+      },
+      {
+        "Id": "2c61a1297b2741078b7b872eb02b4f63",
+        "Name": "Creation",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": true,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 1700.2870491593114,
+        "Y": 615.4150749379814
+      },
+      {
+        "Id": "e2f7ffb9875e438ca019693062b13ca4",
+        "Name": "Viewport type",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 719.3303554565202,
+        "Y": 657.4861215494143
+      }
+    ],
+    "Annotations": [],
+    "X": -285.30349985943826,
+    "Y": 261.45682056249336,
+    "Zoom": 0.48225688291641516
+  }
+}

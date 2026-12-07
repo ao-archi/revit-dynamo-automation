@@ -1,0 +1,478 @@
+{
+  "Uuid": "3c864c02-4b18-47dc-9c0f-628d55d2946f",
+  "IsCustomNode": false,
+  "Description": "Joins every touching pair of structural floors in one named transaction, skipping pairs already joined. Pinned and grouped floors can be left alone.",
+  "Name": "Join_STR_Floors",
+  "ElementResolver": {
+    "ResolutionMap": {}
+  },
+  "Inputs": [
+    {
+      "Id": "0cf8ceb49d4f4fc689f79e2ca6fc0a88",
+      "Name": "Skip pinned",
+      "Type": "boolean",
+      "Type2": "boolean",
+      "Value": "true",
+      "Description": "Leave floors pinned in place alone."
+    },
+    {
+      "Id": "b30a0a9843a94595b0529aac196b7249",
+      "Name": "Skip grouped",
+      "Type": "boolean",
+      "Type2": "boolean",
+      "Value": "true",
+      "Description": "Leave floors inside groups alone (they cannot be changed outside group edit mode)."
+    },
+    {
+      "Id": "5ea963cdcff5422d9289bf41aba2ec6e",
+      "Name": "Detailed log",
+      "Type": "boolean",
+      "Type2": "boolean",
+      "Value": "false",
+      "Description": "Add a line for every pair to the report."
+    },
+    {
+      "Id": "137b489ee4344b6cbf61f8df575ee52d",
+      "Name": "Touch tolerance (mm)",
+      "Type": "string",
+      "Type2": "string",
+      "Value": "3",
+      "Description": "How close two floors must be to count as touching."
+    },
+    {
+      "Id": "7905e8120cb147d4bd7a22bf2042b5af",
+      "Name": "Higher floor cuts",
+      "Type": "boolean",
+      "Type2": "boolean",
+      "Value": "true",
+      "Description": "Join with the higher floor first, so it cuts the lower one."
+    },
+    {
+      "Id": "6c6ed80835794b64b0a352e036451e41",
+      "Name": "Grid cell size (mm)",
+      "Type": "string",
+      "Type2": "string",
+      "Value": "9000",
+      "Description": "Cell size of the spatial pre-filter. 9000 suits most floor plates."
+    }
+  ],
+  "Outputs": [
+    {
+      "Id": "bbb7a9bc0e71405f8a6b225b514931fe",
+      "Name": "Watch",
+      "Type": "unknown",
+      "InitialValue": "",
+      "Description": "Visualizes a node's output"
+    }
+  ],
+  "Nodes": [
+    {
+      "ConcreteType": "PythonNodeModels.PythonNode, PythonNodeModels",
+      "Code": "\"\"\"\r\nAuto Join Structural Floors\r\n==========================\r\nDynamo Python node (CPython 3) for Autodesk Revit 2025 and later.\r\n\r\nVisits every structural floor in the active project, runs a bounding-box\r\nspatial pre-filter to find candidate join pairs, and joins them with the\r\nofficial Revit API. Already-joined pairs are skipped; failed pairs are\r\nlogged but do not stop the rest of the run.\r\n\r\nDesigned for projects with tens to low hundreds of floors. For larger\r\nmodels, prefer the per-floor-plate sweep-line strategy described in the\r\nNOTES section below - the grid used here is O(n) and correct, but each\r\nfloor registers in every cell it spans, so memory grows with floor area.\r\n\r\nLIMITATIONS\r\n-----------\r\n* Join order: the script uses the floor's BoundingBox Max.Z as a proxy\r\n  for the top surface. This is correct for flat slabs but will misorder\r\n  cutter / cut-ee on sloped or shape-edited floors. Cutter / cut-ee for\r\n  two same-category elements is not as clearly documented as the\r\n  host-vs-insert convention; verify empirically on a test pair before\r\n  relying on it on a real project.\r\n\r\n* JoinGeometryUtils.JoinGeometry(doc, first, second): the documented\r\n  contract is that `first` becomes the cutter of `second`. For two\r\n  same-category elements (floor/floor) the actual wall-cleanup\r\n  behaviour is not as predictable. Set JOIN_ORDER_HIGHER = False to\r\n  fall back to the natural (a, b) order if you observe surprises.\r\n\r\n* Transactional all-or-nothing: the whole run is one Transaction. A\r\n  mid-loop fatal error rolls back every successful join in this pass.\r\n  Per-pair failures are absorbed inside attempt_join and never abort\r\n  the loop.\r\n\r\nNOTES ON SCALING\r\n----------------\r\nFor very large projects (thousands of floors) the spatial grid below is\r\nintentionally simple and correct: each floor is registered into every\r\nXY cell its bounding box spans (plus a 1-cell pad for the bbox\r\ntolerance), and pairs are only considered when they share a cell. A\r\nsweep-line on X (sort by Min.X, maintain an active window of floors\r\nwhose Max.X >= current.Min.X, test Y/Z overlap within the window) is\r\nO(n log n) in time and O(n) in memory and avoids the cell-size tuning\r\nproblem entirely. For the floor counts targeted here the grid is fine.\r\n\"\"\"\r\ndef _id_int(eid):\r\n    \"\"\"An ElementId as an integer: ElementId.Value (64-bit) since Revit 2024, as IntegerValue is deprecated.\"\"\"\r\n    try:\r\n        return int(eid.Value)\r\n    except AttributeError:\r\n        return int(eid.IntegerValue)\r\n\r\n\r\n# ============================================================================\r\n# Imports\r\n# ============================================================================\r\nimport clr\r\nclr.AddReference(\"RevitAPI\")\r\nclr.AddReference(\"RevitServices\")\r\n\r\nfrom RevitServices.Persistence import DocumentManager\r\nfrom RevitServices.Transactions import TransactionManager\r\n\r\nfrom Autodesk.Revit.DB import (\r\n    BuiltInCategory,\r\n    BuiltInParameter,\r\n    ElementId,\r\n    FilteredElementCollector,\r\n    Floor,\r\n    JoinGeometryUtils,\r\n    Transaction,\r\n)\r\n\r\nimport time\r\nimport traceback\r\nfrom collections import defaultdict\r\n\r\n# ============================================================================\r\n# Configuration\r\n# ============================================================================\r\n# Read from the node's inputs (Dynamo Player), with these defaults when an input is empty:\r\n#   IN[0] Skip pinned (bool, True)        IN[1] Skip grouped (bool, True)\r\n#   IN[2] Detailed log (bool, False)      IN[3] Touch tolerance in mm (text, 3)\r\n#   IN[4] Higher floor cuts (bool, True)  IN[5] Grid cell size in mm (text, 9000)\r\nMM_TO_FT = 1.0 / 304.8  # Revit's internal unit is the foot\r\n\r\n\r\ndef _in(i, default):\r\n    try:\r\n        v = IN[i]\r\n    except (IndexError, NameError):\r\n        return default\r\n    return default if v is None or (isinstance(v, str) and not v.strip()) else v\r\n\r\n\r\ndef _as_bool(v):\r\n    if isinstance(v, str):\r\n        return v.strip().lower() in (\"true\", \"yes\", \"1\", \"on\")\r\n    return bool(v)\r\n\r\n\r\ndef _as_float(v, default):\r\n    try:\r\n        return float(str(v).strip())\r\n    except (TypeError, ValueError):\r\n        return default\r\n\r\n\r\nSKIP_PINNED       = _as_bool(_in(0, True))    # Skip floors that the user has pinned in place\r\nSKIP_GROUPED      = _as_bool(_in(1, True))    # Skip floors that are members of any group\r\nDETAILED_LOG      = _as_bool(_in(2, False))   # Emit a per-pair line in addition to the summary\r\nBBOX_TOLERANCE    = _as_float(_in(3, 3.0), 3.0) * MM_TO_FT          # ft. Bounding-box touch tolerance\r\nJOIN_ORDER_HIGHER = _as_bool(_in(4, True))    # Pass the higher floor first so it cuts the lower\r\nSPATIAL_GRID_FT   = _as_float(_in(5, 9000.0), 9000.0) * MM_TO_FT    # ft. XY bucket size for the spatial pre-filter\r\nTRANSACTION_NAME  = \"Auto Join Structural Floors\"\r\n\r\n# Resolve the correct BuiltInParameter enum at import time. FLOOR_PARAM_IS_STRUCTURAL\r\n# is the Yes/No checkbox on Floor instances; we read it via the .AsInteger() getter\r\n# (1 = checked, 0 = unchecked). If a future Revit build renames it, we fall back\r\n# to a name-based lookup so the script still runs.\r\n_STRUCTURAL_BIP = None\r\ntry:\r\n    _STRUCTURAL_BIP = BuiltInParameter.FLOOR_PARAM_IS_STRUCTURAL\r\nexcept AttributeError:\r\n    # Older / newer naming. Don't crash - the name-based fallback in\r\n    # is_structural_floor will pick it up.\r\n    _STRUCTURAL_BIP = None\r\n\r\n# ============================================================================\r\n# Revit context\r\n# ============================================================================\r\n# The document Dynamo is running against. (pyRevit's __revit__ does not exist inside Dynamo.)\r\ndoc = DocumentManager.Instance.CurrentDBDocument\r\n\r\n# ============================================================================\r\n# Helpers\r\n# ============================================================================\r\n\r\ndef eid_value(element):\r\n    \"\"\"Return the long-valued id for an element. Safe across the 2024+ transition.\r\n\r\n    Revit 2024+ moved to 64-bit ElementIds. ElementId.Value (long) is the\r\n    long-term-supported accessor; .IntegerValue still works but is deprecated.\r\n    \"\"\"\r\n    try:\r\n        return element.Id.Value\r\n    except Exception:\r\n        return _id_int(element.Id)\r\n\r\ndef is_structural_floor(floor):\r\n    \"\"\"True if the floor's 'Structural' instance parameter is checked.\r\n\r\n    The Revit API does not expose a separate 'Structural Floors' category;\r\n    OST_Floors is the single floors category, and the structural /\r\n    non-structural distinction is stored on the element instance as a\r\n    yes/no parameter (BuiltInParameter.FLOOR_PARAM_IS_STRUCTURAL).\r\n    \"\"\"\r\n    p = None\r\n    if _STRUCTURAL_BIP is not None:\r\n        try:\r\n            p = floor.get_Parameter(_STRUCTURAL_BIP)\r\n        except Exception:\r\n            p = None\r\n    if p is None:\r\n        # Name-based fallback: works on any localised build.\r\n        try:\r\n            p = floor.LookupParameter(\"Structural\")\r\n        except Exception:\r\n            p = None\r\n    if p is None:\r\n        return False\r\n    try:\r\n        return p.AsInteger() == 1\r\n    except Exception:\r\n        return False\r\n\r\ndef get_model_bbox(floor):\r\n    \"\"\"Return the floor's model-space BoundingBoxXYZ, or None on failure.\"\"\"\r\n    try:\r\n        return floor.get_BoundingBox(None)\r\n    except Exception:\r\n        return None\r\n\r\ndef bboxes_intersect(a, b, tol):\r\n    \"\"\"True if a and b intersect (or touch within tol) on every axis.\"\"\"\r\n    if a is None or b is None:\r\n        return False\r\n    # Guard against degenerate (empty / inverted) bboxes.\r\n    if (a.Min.X > a.Max.X or a.Min.Y > a.Max.Y or a.Min.Z > a.Max.Z or\r\n            b.Min.X > b.Max.X or b.Min.Y > b.Max.Y or b.Min.Z > b.Max.Z):\r\n        return False\r\n    return (a.Min.X <= b.Max.X + tol and a.Max.X >= b.Min.X - tol and\r\n            a.Min.Y <= b.Max.Y + tol and a.Max.Y >= b.Min.Y - tol and\r\n            a.Min.Z <= b.Max.Z + tol and a.Max.Z >= b.Min.Z - tol)\r\n\r\ndef floor_top_z(floor, bbox_cache):\r\n    \"\"\"Top Z of the floor's model-space bbox (proxy for the top surface).\r\n\r\n    Accurate for flat slabs. For sloped or shape-edited floors the\r\n    bbox Max.Z is an upper bound, not the true top surface, and may\r\n    misorder cutter / cut-ee in JOIN_ORDER_HIGHER mode.\r\n    \"\"\"\r\n    bb = bbox_cache.get(eid_value(floor))\r\n    return None if bb is None else bb.Max.Z\r\n\r\ndef is_in_unmodifiable_group(floor):\r\n    \"\"\"True if the floor is a member of any group.\r\n\r\n    Floors inside a group (model or detail) cannot be modified directly\r\n    from outside group-edit mode. ElementId equality is the safe pattern\r\n    (rather than comparing IntegerValue) so the check works on 64-bit\r\n    ids without surprises.\r\n    \"\"\"\r\n    try:\r\n        return floor.GroupId != ElementId.InvalidElementId\r\n    except Exception:\r\n        return False\r\n\r\ndef should_skip(floor):\r\n    \"\"\"Return a reason string if the floor should be skipped, else None.\"\"\"\r\n    if SKIP_PINNED and floor.Pinned:\r\n        return \"pinned\"\r\n    if SKIP_GROUPED and is_in_unmodifiable_group(floor):\r\n        return \"in unmodifiable group\"\r\n    return None\r\n\r\ndef attempt_join(a, b, bbox_cache):\r\n    \"\"\"Try to join a and b.\r\n\r\n    Returns (status, reason) where status is one of:\r\n        \"joined\"  - JoinGeometry succeeded\r\n        \"skipped\" - the elements were already joined\r\n        \"failed\"  - JoinGeometry raised; reason carries the message\r\n    \"\"\"\r\n    try:\r\n        if JoinGeometryUtils.AreElementsJoined(doc, a, b):\r\n            return \"skipped\", \"already joined\"\r\n\r\n        # The convention for JoinGeometryUtils.JoinGeometry(doc, first, second)\r\n        # is that `first` becomes the cutter of `second`. We pick the order so\r\n        # the higher floor cuts the lower one, where determinable. If the top\r\n        # surface cannot be determined for either side, we fall back to the\r\n        # natural (a, b) order and let Revit decide.\r\n        if JOIN_ORDER_HIGHER:\r\n            za = floor_top_z(a, bbox_cache)\r\n            zb = floor_top_z(b, bbox_cache)\r\n            if za is not None and zb is not None and zb > za:\r\n                first, second = b, a\r\n            else:\r\n                first, second = a, b\r\n        else:\r\n            first, second = a, b\r\n\r\n        JoinGeometryUtils.JoinGeometry(doc, first, second)\r\n        return \"joined\", None\r\n    except Exception as ex:\r\n        return \"failed\", \"{}: {}\".format(type(ex).__name__, ex)\r\n\r\ndef is_demolished(floor):\r\n    \"\"\"True if the floor has a Phase Demolished set (Floor has no IsDemolished property).\"\"\"\r\n    try:\r\n        p = floor.get_Parameter(BuiltInParameter.PHASE_DEMOLISHED)\r\n        return p is not None and p.AsElementId() != ElementId.InvalidElementId\r\n    except Exception:\r\n        return False\r\n\r\n# ============================================================================\r\n# Collect structural floor instances\r\n# ============================================================================\r\n# FilteredElementCollector(doc) only ever returns elements in the active\r\n# document; linked-document elements are NOT collected. OfClass(Floor)\r\n# and WhereElementIsNotElementType() both filter out FloorType symbols.\r\ncollector = (FilteredElementCollector(doc)\r\n             .OfCategory(BuiltInCategory.OST_Floors)\r\n             .OfClass(Floor)\r\n             .WhereElementIsNotElementType())\r\n\r\nfloors = []\r\nfor f in collector:\r\n    if is_demolished(f):\r\n        continue\r\n    if not is_structural_floor(f):\r\n        continue\r\n    if should_skip(f) is not None:\r\n        continue\r\n    floors.append(f)\r\n\r\n# Deterministic order by ElementId - makes logs reproducible.\r\nfloors.sort(key=lambda f: eid_value(f))\r\ntotal_floors = len(floors)\r\n\r\n# Cache each floor's model-space bbox once (one API call per floor).\r\nbbox_cache = {eid_value(f): get_model_bbox(f) for f in floors}\r\nid_to_floor = {eid_value(f): f for f in floors}\r\n\r\n# ============================================================================\r\n# Spatial pre-filter: bbox-spanning grid\r\n# ============================================================================\r\n# Each floor registers into every XY cell its bounding box actually spans\r\n# (plus a 1-cell pad so the bbox-intersect test's tolerance is honoured).\r\n# This is correct for any floor plate size, including the typical\r\n# 40-50 m+ floor plates where a slab can span 5+ grid cells. A pair is\r\n# only considered if both floors register into at least one shared cell,\r\n# which is what bounds the candidate-pair count below the O(n^2) sweep.\r\ncell = max(float(SPATIAL_GRID_FT), 1.0)\r\nbuckets = defaultdict(list)\r\nfor f in floors:\r\n    bb = bbox_cache[eid_value(f)]\r\n    if bb is None:\r\n        continue\r\n    # Floor the bounding box into integer cell coordinates, with a\r\n    # generous ±1 pad on every side so a touch within BBOX_TOLERANCE\r\n    # still lands both floors in at least one shared cell.\r\n    min_cx = int(bb.Min.X // cell) - 1\r\n    max_cx = int(bb.Max.X // cell) + 1\r\n    min_cy = int(bb.Min.Y // cell) - 1\r\n    max_cy = int(bb.Max.Y // cell) + 1\r\n    fid = eid_value(f)\r\n    for cx in range(min_cx, max_cx + 1):\r\n        for cy in range(min_cy, max_cy + 1):\r\n            buckets[(cx, cy)].append(fid)\r\n\r\n# ============================================================================\r\n# Run\r\n# ============================================================================\r\nstart = time.time()\r\n\r\nlog = []\r\nstats = {\r\n    \"total_structural_floors\": total_floors,\r\n    \"candidate_pairs_checked\": 0,\r\n    \"bbox_intersections\":      0,\r\n    \"joined\":                  0,\r\n    \"already_joined\":          0,\r\n    \"failed\":                  0,\r\n    \"failure_reasons\":         defaultdict(int),\r\n}\r\nprocessed_pairs = set()\r\n\r\n# Dynamo may still hold a transaction open from earlier nodes. Closing it lets this script run in its own named\r\n# transaction: one Undo step in Revit, rolled back whole if a fatal error stops the run.\r\nTransactionManager.Instance.ForceCloseTransaction()\r\nt = Transaction(doc, TRANSACTION_NAME)\r\nt.Start()\r\ntry:\r\n    for bucket_ids in buckets.values():\r\n        m = len(bucket_ids)\r\n        for i in range(m):\r\n            ai = bucket_ids[i]\r\n            bb_a = bbox_cache.get(ai)\r\n            if bb_a is None:\r\n                continue\r\n            a = id_to_floor[ai]\r\n            for j in range(i + 1, m):\r\n                bi = bucket_ids[j]\r\n                pair = (ai, bi) if ai < bi else (bi, ai)\r\n                if pair in processed_pairs:\r\n                    continue\r\n                processed_pairs.add(pair)\r\n                stats[\"candidate_pairs_checked\"] += 1\r\n\r\n                b = id_to_floor[bi]\r\n                bb_b = bbox_cache.get(bi)\r\n                if not bboxes_intersect(bb_a, bb_b, BBOX_TOLERANCE):\r\n                    continue\r\n                stats[\"bbox_intersections\"] += 1\r\n\r\n                status, reason = attempt_join(a, b, bbox_cache)\r\n                if status == \"joined\":\r\n                    stats[\"joined\"] += 1\r\n                    if DETAILED_LOG:\r\n                        log.append(\"JOINED  {} <-> {}\".format(a.Id, b.Id))\r\n                elif status == \"skipped\":\r\n                    stats[\"already_joined\"] += 1\r\n                    if DETAILED_LOG:\r\n                        log.append(\"SKIP    {} <-> {}  (already joined)\".format(a.Id, b.Id))\r\n                else:  # failed\r\n                    stats[\"failed\"] += 1\r\n                    stats[\"failure_reasons\"][reason] += 1\r\n                    if DETAILED_LOG:\r\n                        log.append(\"FAIL    {} <-> {}  ({})\".format(a.Id, b.Id, reason))\r\n    t.Commit()\r\nexcept Exception as ex:\r\n    t.RollBack()\r\n    stats[\"transaction_error\"] = \"{}: {}\".format(type(ex).__name__, ex)\r\n    log.append(\"TRANSACTION ROLLED BACK: {}\".format(ex))\r\n    log.append(traceback.format_exc())\r\n\r\nelapsed = time.time() - start\r\nstats[\"elapsed_seconds\"] = round(elapsed, 3)\r\n# Convert defaultdict to a plain dict so the OUT payload is JSON-friendly.\r\nstats[\"failure_reasons\"] = dict(stats[\"failure_reasons\"])\r\n\r\n# ============================================================================\r\n# Console report\r\n# ============================================================================\r\nprint(\"=\" * 70)\r\nprint(\"AUTO JOIN STRUCTURAL FLOORS - REPORT\")\r\nprint(\"=\" * 70)\r\nprint(\"Total structural floors : {}\".format(stats[\"total_structural_floors\"]))\r\nprint(\"Candidate pairs checked : {}\".format(stats[\"candidate_pairs_checked\"]))\r\nprint(\"BBox intersections      : {}\".format(stats[\"bbox_intersections\"]))\r\nprint(\"Successfully joined     : {}\".format(stats[\"joined\"]))\r\nprint(\"Already joined          : {}\".format(stats[\"already_joined\"]))\r\nprint(\"Failed joins            : {}\".format(stats[\"failed\"]))\r\nif stats[\"failure_reasons\"]:\r\n    print(\"Failure reasons:\")\r\n    for reason, count in stats[\"failure_reasons\"].items():\r\n        print(\"  {:>4}  {}\".format(count, reason))\r\nprint(\"Elapsed                 : {:.3f} s\".format(stats[\"elapsed_seconds\"]))\r\nif \"transaction_error\" in stats:\r\n    print(\"Transaction error       : {}\".format(stats[\"transaction_error\"]))\r\nprint(\"=\" * 70)\r\n\r\n# ============================================================================\r\n# Dynamo OUT\r\n# ============================================================================\r\nOUT = [stats, log] if DETAILED_LOG else stats",
+      "Engine": "CPython3",
+      "VariableInputPorts": true,
+      "Id": "84e79527267f4f648d30d4749846f9d5",
+      "NodeType": "PythonScriptNode",
+      "Inputs": [
+        {
+          "Id": "a1ad6a9188194463a71491c928ae7282",
+          "Name": "IN[0]",
+          "Description": "Input #0",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "4969f0d42fe549f48520933bf2e81874",
+          "Name": "IN[1]",
+          "Description": "Input #1",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "0aaf5d966b2d48d78a00ba8808ebce79",
+          "Name": "IN[2]",
+          "Description": "Input #2",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "256e6ed5c2794f3a8fe347d98eb99a10",
+          "Name": "IN[3]",
+          "Description": "Input #3",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "3cd6a1c1f5a84e08a2ac91d6d96dfe9b",
+          "Name": "IN[4]",
+          "Description": "Input #4",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "059bcf0bccf34142a5c440ec0d4476df",
+          "Name": "IN[5]",
+          "Description": "Input #5",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Outputs": [
+        {
+          "Id": "40758097082c4ac59269890088f94a02",
+          "Name": "OUT",
+          "Description": "Result of the python script",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Runs an embedded Python script."
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Watch, CoreNodeModels",
+      "WatchWidth": 741.0,
+      "WatchHeight": 432.0,
+      "Id": "bbb7a9bc0e71405f8a6b225b514931fe",
+      "NodeType": "ExtensionNode",
+      "Inputs": [
+        {
+          "Id": "717ef4eafeee4520a1c2d4a5570e3ceb",
+          "Name": "",
+          "Description": "Node to show output from",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Outputs": [
+        {
+          "Id": "af8478b7b5d345478116e569ccc80849",
+          "Name": "",
+          "Description": "Node output",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Visualizes a node's output"
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.BoolSelector, CoreNodeModels",
+      "Id": "0cf8ceb49d4f4fc689f79e2ca6fc0a88",
+      "NodeType": "BooleanInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "6b8ef34d19af4432bbc6f10167cea5d8",
+          "Name": "",
+          "Description": "Boolean",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Enables selection between True and False",
+      "InputValue": true
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.BoolSelector, CoreNodeModels",
+      "Id": "b30a0a9843a94595b0529aac196b7249",
+      "NodeType": "BooleanInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "6574de1d26ca407682046a998999e01b",
+          "Name": "",
+          "Description": "Boolean",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Enables selection between True and False",
+      "InputValue": true
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.BoolSelector, CoreNodeModels",
+      "Id": "5ea963cdcff5422d9289bf41aba2ec6e",
+      "NodeType": "BooleanInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "2bda2154c3b34efe85ebb155cbda5445",
+          "Name": "",
+          "Description": "Boolean",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Enables selection between True and False",
+      "InputValue": false
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.BoolSelector, CoreNodeModels",
+      "Id": "7905e8120cb147d4bd7a22bf2042b5af",
+      "NodeType": "BooleanInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "ec07f41c90044059a48a462db2b9f6e6",
+          "Name": "",
+          "Description": "Boolean",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Enables selection between True and False",
+      "InputValue": true
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.StringInput, CoreNodeModels",
+      "Id": "6c6ed80835794b64b0a352e036451e41",
+      "NodeType": "StringInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "4a96f7d45e7b4a1a8220b77a3a3d1f67",
+          "Name": "",
+          "Description": "String",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Creates a string",
+      "InputValue": "9000"
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.StringInput, CoreNodeModels",
+      "Id": "137b489ee4344b6cbf61f8df575ee52d",
+      "NodeType": "StringInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "e4f9b0ba5167438d81f4df6398f8f6d6",
+          "Name": "",
+          "Description": "String",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Creates a string",
+      "InputValue": "3"
+    }
+  ],
+  "Connectors": [
+    {
+      "Start": "40758097082c4ac59269890088f94a02",
+      "End": "717ef4eafeee4520a1c2d4a5570e3ceb",
+      "Id": "049212a586f044828ee71b123775f591",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "6b8ef34d19af4432bbc6f10167cea5d8",
+      "End": "a1ad6a9188194463a71491c928ae7282",
+      "Id": "873adfa532ab41c3bfc8051639c08c5f",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "6574de1d26ca407682046a998999e01b",
+      "End": "4969f0d42fe549f48520933bf2e81874",
+      "Id": "c75858c2e3594574942672be06b3dea9",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "2bda2154c3b34efe85ebb155cbda5445",
+      "End": "0aaf5d966b2d48d78a00ba8808ebce79",
+      "Id": "db981d110a724a158b8d4ef58b8bd8be",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "ec07f41c90044059a48a462db2b9f6e6",
+      "End": "3cd6a1c1f5a84e08a2ac91d6d96dfe9b",
+      "Id": "0365c3c4bd6743858a62f88d006a282e",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "4a96f7d45e7b4a1a8220b77a3a3d1f67",
+      "End": "059bcf0bccf34142a5c440ec0d4476df",
+      "Id": "d06e218576f8411ca9e37f777f471869",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "e4f9b0ba5167438d81f4df6398f8f6d6",
+      "End": "256e6ed5c2794f3a8fe347d98eb99a10",
+      "Id": "533e4c3b07ad4379955ed10e84f5f48c",
+      "IsHidden": "False"
+    }
+  ],
+  "Dependencies": [],
+  "NodeLibraryDependencies": [],
+  "EnableLegacyPolyCurveBehavior": null,
+  "Thumbnail": "",
+  "GraphDocumentationURL": null,
+  "ExtensionWorkspaceData": [
+    {
+      "ExtensionGuid": "28992e1d-abb9-417f-8b1b-05e053bee670",
+      "Name": "Properties",
+      "Version": "3.3",
+      "Data": {}
+    },
+    {
+      "ExtensionGuid": "DFBD9CC0-DB40-457A-939E-8C8555555A9D",
+      "Name": "Generative Design",
+      "Version": "8.2",
+      "Data": {}
+    }
+  ],
+  "Author": "Angus O (aoarchi)",
+  "Linting": {
+    "activeLinter": "None",
+    "activeLinterId": "7b75fb44-43fd-4631-a878-29f4d5d8399a",
+    "warningCount": 0,
+    "errorCount": 0
+  },
+  "Bindings": [],
+  "View": {
+    "Dynamo": {
+      "ScaleFactor": 1.0,
+      "HasRunWithoutCrash": true,
+      "IsVisibleInDynamoLibrary": true,
+      "Version": "3.3.0.6316",
+      "RunType": "Manual",
+      "RunPeriod": "1000"
+    },
+    "Camera": {
+      "Name": "_Background Preview",
+      "EyeX": -17.0,
+      "EyeY": 24.0,
+      "EyeZ": 50.0,
+      "LookX": 12.0,
+      "LookY": -13.0,
+      "LookZ": -58.0,
+      "UpX": 0.0,
+      "UpY": 1.0,
+      "UpZ": 0.0
+    },
+    "ConnectorPins": [],
+    "NodeViews": [
+      {
+        "Id": "84e79527267f4f648d30d4749846f9d5",
+        "Name": "Auto Join Structural Slabs",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 303.7909808761574,
+        "Y": 300.21086664945494
+      },
+      {
+        "Id": "bbb7a9bc0e71405f8a6b225b514931fe",
+        "Name": "Watch",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": true,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 638.3158380927792,
+        "Y": 300.31583809277925
+      },
+      {
+        "Id": "0cf8ceb49d4f4fc689f79e2ca6fc0a88",
+        "Name": "Skip pinned",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": -81.50453443488729,
+        "Y": 300.95490438078684
+      },
+      {
+        "Id": "b30a0a9843a94595b0529aac196b7249",
+        "Name": "Skip grouped",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": -83.18869634210805,
+        "Y": 430.25747404081534
+      },
+      {
+        "Id": "5ea963cdcff5422d9289bf41aba2ec6e",
+        "Name": "Detailed log",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": -81.50453443488729,
+        "Y": 554.5075579791816
+      },
+      {
+        "Id": "7905e8120cb147d4bd7a22bf2042b5af",
+        "Name": "Higher floor cuts",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": -81.50453443488729,
+        "Y": 806.3760496703554
+      },
+      {
+        "Id": "6c6ed80835794b64b0a352e036451e41",
+        "Name": "Grid cell size (mm)",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": -79.82037252766662,
+        "Y": 927.4631338668985
+      },
+      {
+        "Id": "137b489ee4344b6cbf61f8df575ee52d",
+        "Name": "Touch tolerance (mm)",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": -76.97321087862258,
+        "Y": 687.9972287115816
+      }
+    ],
+    "Annotations": [],
+    "X": 252.118687768075,
+    "Y": 229.6498573487724,
+    "Zoom": 0.41299898049384776
+  }
+}

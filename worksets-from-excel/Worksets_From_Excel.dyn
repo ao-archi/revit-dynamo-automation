@@ -1,0 +1,223 @@
+{
+  "Uuid": "1d7c58cc-55da-441e-83e3-6a8fadd4e4cf",
+  "IsCustomNode": false,
+  "Description": "Creates user worksets from column A of an Excel file. Names that already exist are skipped; existing worksets are never renamed or deleted.",
+  "Name": "Worksets_From_Excel",
+  "ElementResolver": {
+    "ResolutionMap": {}
+  },
+  "Inputs": [
+    {
+      "Id": "2ecc5429bedd4fe9bdb267045afe01e9",
+      "Name": "Excel workset list",
+      "Type": "string",
+      "Type2": "string",
+      "Value": ".\\worksets-example.xlsx",
+      "Description": "An .xlsx file: one workset name per row in column A."
+    }
+  ],
+  "Outputs": [
+    {
+      "Id": "bf4e4ecfe39d49fc8d3a64534733f7a1",
+      "Name": "Watch",
+      "Type": "unknown",
+      "InitialValue": "",
+      "Description": "Visualizes a node's output"
+    }
+  ],
+  "Nodes": [
+    {
+      "ConcreteType": "PythonNodeModels.PythonNode, PythonNodeModels",
+      "Code": "\"\"\"\r\nDynamo 2025 / Revit 2025 - Python Script node\r\nCreate Worksets from Excel\r\n\r\nIN[0] : string - path to a .xlsx file with one workset name per row in\r\n        column A of the first sheet. Wire from a Dynamo 'File Path' node.\r\nIN[1] : bool (optional, default False) - reserved flag. Existing user\r\n        worksets are NEVER deleted by this script (deleting a user workset\r\n        orphans every element owned by it, which Revit cannot undo). The\r\n        flag only changes the warning text. Duplicates go to 'skipped'.\r\n\r\nOUT   : {\r\n    \"created\":  [<name>, ...],   # newly created user worksets\r\n    \"skipped\":  [<name>, ...],   # names that already existed as user worksets\r\n    \"errors\":   [<msg>, ...],    # per-row failures (invalid name, file error)\r\n    \"warnings\": [<msg>, ...]     # informational, including a final summary\r\n}\r\n\"\"\"\r\ndef _id_int(eid):\r\n    \"\"\"An ElementId as an integer: ElementId.Value (64-bit) since Revit 2024, as IntegerValue is deprecated.\"\"\"\r\n    try:\r\n        return int(eid.Value)\r\n    except AttributeError:\r\n        return int(eid.IntegerValue)\r\n\r\n\r\nimport clr\r\nimport traceback\r\n\r\nclr.AddReference('RevitAPI')\r\nclr.AddReference('RevitServices')\r\n\r\nfrom RevitServices.Persistence import DocumentManager\r\nfrom RevitServices.Transactions import TransactionManager\r\n\r\nfrom Autodesk.Revit.DB import (\r\n    FilteredWorksetCollector, Workset, WorksetKind,\r\n)\r\n\r\ndoc = DocumentManager.Instance.CurrentDBDocument\r\n\r\n# Inputs\r\nxlsx_path = IN[0] if IN[0] is not None else None\r\noverwrite = bool(IN[1]) if len(IN) > 1 and IN[1] is not None else False\r\n\r\nwarnings, errors, created, skipped = [], [], [], []\r\n\r\ndef _read_xlsx_column_a(path):\r\n    \"\"\"Read column A of the first worksheet as a list of strings.\r\n\r\n    The xlsx format is just a zip of XML files. We read\r\n    xl/sharedStrings.xml and xl/worksheets/sheet1.xml directly so we\r\n    don't need openpyxl / xlrd. Cell type t=\"s\" is an index into\r\n    sharedStrings; t=\"inlineStr\" carries the string inline.\r\n    \"\"\"\r\n    import os\r\n    import zipfile\r\n    import xml.etree.ElementTree as ET\r\n\r\n    if not os.path.isfile(path):\r\n        raise Exception(\"File not found: {}\".format(path))\r\n    if not path.lower().endswith(\".xlsx\"):\r\n        raise Exception(\r\n            \"Only .xlsx files are supported. Save the workbook as \"\r\n            \"Excel Workbook (.xlsx), not the legacy .xls binary.\"\r\n        )\r\n\r\n    X = \"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"\r\n    R = \"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"\r\n\r\n    with zipfile.ZipFile(path, \"r\") as z:\r\n        names = set(z.namelist())\r\n\r\n        # 1) sharedStrings table\r\n        shared = []\r\n        if \"xl/sharedStrings.xml\" in names:\r\n            with z.open(\"xl/sharedStrings.xml\") as f:\r\n                root = ET.parse(f).getroot()\r\n            for si in root.findall(\"x:si\", {\"x\": X}):\r\n                # A shared string can be one or more <t> children (rich text).\r\n                parts = [t.text or \"\" for t in si.findall(\".//x:t\", {\"x\": X})]\r\n                shared.append(\"\".join(parts))\r\n\r\n        # 2) resolve the first sheet's xml path\r\n        sheet_path = \"xl/worksheets/sheet1.xml\"\r\n        if sheet_path not in names:\r\n            if \"xl/workbook.xml\" in names:\r\n                with z.open(\"xl/workbook.xml\") as f:\r\n                    wb = ET.parse(f).getroot()\r\n                first = wb.find(\"x:sheets/x:sheet\", {\"x\": X})\r\n                rid = first.get(\"{%s}id\" % R) if first is not None else None\r\n                if rid and \"xl/_rels/workbook.xml.rels\" in names:\r\n                    with z.open(\"xl/_rels/workbook.xml.rels\") as f:\r\n                        rels = ET.parse(f).getroot()\r\n                    for rel in rels:\r\n                        if rel.get(\"Id\") == rid:\r\n                            tgt = rel.get(\"Target\", \"\")\r\n                            sheet_path = tgt.lstrip(\"/\") if tgt.startswith(\"/\") else \"xl/\" + tgt\r\n                            break\r\n        if sheet_path not in names:\r\n            raise Exception(\"No worksheet xml found in the xlsx (corrupt file?)\")\r\n\r\n        # 3) collect column-A cell values in document order\r\n        with z.open(sheet_path) as f:\r\n            sheet = ET.parse(f).getroot()\r\n\r\n        results = []\r\n        for row in sheet.findall(\".//x:row\", {\"x\": X}):\r\n            for cell in row.findall(\"x:c\", {\"x\": X}):\r\n                ref = cell.get(\"r\", \"\")\r\n                col = \"\".join(ch for ch in ref if ch.isalpha()).upper()\r\n                if col != \"A\":\r\n                    continue\r\n                t = cell.get(\"t\", \"n\")\r\n                if t == \"inlineStr\":\r\n                    # inlineStr cells have no <v> child - the text lives in <is><t>\r\n                    tnode = cell.find(\"x:is/x:t\", {\"x\": X})\r\n                    if tnode is not None and tnode.text is not None:\r\n                        results.append(tnode.text)\r\n                else:\r\n                    v = cell.find(\"x:v\", {\"x\": X})\r\n                    if v is None or v.text is None:\r\n                        continue\r\n                    if t == \"s\":\r\n                        try:\r\n                            idx = int(v.text)\r\n                            if 0 <= idx < len(shared):\r\n                                results.append(shared[idx])\r\n                        except (ValueError, IndexError):\r\n                            continue\r\n                    else:\r\n                        results.append(v.text)\r\n        return results\r\n\r\ndef _get_existing_user_workset_names():\r\n    \"\"\"Case-insensitive dict of existing user workset name -> Workset.\"\"\"\r\n    result = {}\r\n    for ws in FilteredWorksetCollector(doc).OfKind(WorksetKind.UserWorkset):\r\n        try:\r\n            result[ws.Name.lower()] = ws\r\n        except Exception:\r\n            continue\r\n    return result\r\n\r\ndef _is_valid_workset_name(name):\r\n    \"\"\"Revit rejects empty names, names with \\\\ / : ; * ? < > | \" ` { } [ ],\r\n    and names longer than 63 characters.\"\"\"\r\n    name = (name or \"\").strip()\r\n    if not name or len(name) > 63:\r\n        return False\r\n    return not any(c in '\\\\/:*?<>|\"`{}[];' for c in name)\r\n\r\nTransactionManager.Instance.EnsureInTransaction(doc)\r\n\r\ntry:\r\n    if xlsx_path is None:\r\n        raise Exception(\"IN[0] (xlsx file path) is required.\")\r\n    if not doc.IsWorkshared:\r\n        raise Exception(\r\n            \"This document is not workshared. Enable worksharing \"\r\n            \"(Collaborate > Worksets) before running this script.\"\r\n        )\r\n\r\n    raw_names = _read_xlsx_column_a(xlsx_path)\r\n    if not raw_names:\r\n        warnings.append(\"No values found in column A of the first sheet.\")\r\n\r\n    seen = set()\r\n    desired = []\r\n    for raw in raw_names:\r\n        n = (raw or \"\").strip()\r\n        if not n:\r\n            continue\r\n        if not _is_valid_workset_name(n):\r\n            errors.append(\r\n                \"Skipped invalid workset name: '{}' (Revit rejects empty \"\r\n                \"names or names containing \\\\ / : ; * ? < > | \\\" ` {{ }} [ ]).\".format(n)\r\n            )\r\n            continue\r\n        key = n.lower()\r\n        if key in seen:\r\n            warnings.append(\"Duplicate row in Excel for '{}' - first occurrence kept.\".format(n))\r\n            continue\r\n        seen.add(key)\r\n        desired.append(n)\r\n\r\n    existing = _get_existing_user_workset_names()\r\n    to_create = []\r\n    for n in desired:\r\n        if n.lower() in existing:\r\n            ws = existing[n.lower()]\r\n            skipped.append(n)\r\n            msg = \"Workset '{}' already exists (id {}). Skipped.\".format(n, _id_int(ws.Id))\r\n            if overwrite:\r\n                # overwrite=True is a no-op for safety: deleting a user workset\r\n                # would orphan every element it owns. Flag loudly so the user\r\n                # knows the toggle did nothing.\r\n                msg += \" 'overwrite' is true but this script never destroys existing user worksets.\"\r\n            warnings.append(msg)\r\n        else:\r\n            to_create.append(n)\r\n\r\n    for n in to_create:\r\n        try:\r\n            Workset.Create(doc, n)\r\n            created.append(n)\r\n        except Exception as ex:\r\n            errors.append(\"Failed to create workset '{}': {}\".format(n, ex))\r\n\r\n    TransactionManager.Instance.TransactionTaskDone()\r\n\r\n    warnings.append(\r\n        \"Summary: {} created, {} skipped, {} errors, {} rows in file.\".format(\r\n            len(created), len(skipped), len(errors), len(raw_names)\r\n        )\r\n    )\r\n    OUT = {\"created\": created, \"skipped\": skipped, \"errors\": errors, \"warnings\": warnings}\r\n\r\nexcept Exception as ex:\r\n    try:\r\n        TransactionManager.Instance.ForceCloseTransaction()\r\n    except Exception:\r\n        pass\r\n    tb = traceback.format_exc()\r\n    warnings.append(\"ERROR: {}\".format(str(ex)))\r\n    warnings.append(\"TRACEBACK: {}\".format(tb))\r\n    OUT = {\"created\": created, \"skipped\": skipped, \"errors\": errors + [str(ex)], \"warnings\": warnings}",
+      "Engine": "CPython3",
+      "VariableInputPorts": true,
+      "Id": "6c1c8a8230d6423e80a9ad09a6bd3abb",
+      "NodeType": "PythonScriptNode",
+      "Inputs": [
+        {
+          "Id": "50006740ed5a4264abbe63d16202a46c",
+          "Name": "IN[0]",
+          "Description": "Input #0",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "4176d4579bbb405caa48e18c0441434b",
+          "Name": "IN[1]",
+          "Description": "Input #1",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Outputs": [
+        {
+          "Id": "b48796073bc64392b388b199e5d8dbec",
+          "Name": "OUT",
+          "Description": "Result of the python script",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Runs an embedded Python script."
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Watch, CoreNodeModels",
+      "WatchWidth": 672.0,
+      "WatchHeight": 385.0,
+      "Id": "bf4e4ecfe39d49fc8d3a64534733f7a1",
+      "NodeType": "ExtensionNode",
+      "Inputs": [
+        {
+          "Id": "2a77c9603e214a5a94745c564e47bc36",
+          "Name": "",
+          "Description": "Node to show output from",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Outputs": [
+        {
+          "Id": "d86aadd677504b6598f2e7df666fa33f",
+          "Name": "",
+          "Description": "Node output",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Visualizes a node's output"
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.Filename, CoreNodeModels",
+      "Id": "2ecc5429bedd4fe9bdb267045afe01e9",
+      "NodeType": "ExtensionNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "9a990498c92f46cebe26f1f3784b1065",
+          "Name": "",
+          "Description": "File Path",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Allows you to select a file on the system and returns its file path",
+      "HintPath": "",
+      "InputValue": ".\\worksets-example.xlsx"
+    }
+  ],
+  "Connectors": [
+    {
+      "Start": "b48796073bc64392b388b199e5d8dbec",
+      "End": "2a77c9603e214a5a94745c564e47bc36",
+      "Id": "92a26bed95d949d5a8f79beb6358b8a5",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "9a990498c92f46cebe26f1f3784b1065",
+      "End": "50006740ed5a4264abbe63d16202a46c",
+      "Id": "09040c0fd5fa4353aee7b114ea9d684f",
+      "IsHidden": "False"
+    }
+  ],
+  "Dependencies": [],
+  "NodeLibraryDependencies": [],
+  "EnableLegacyPolyCurveBehavior": true,
+  "Thumbnail": "",
+  "GraphDocumentationURL": null,
+  "ExtensionWorkspaceData": [
+    {
+      "ExtensionGuid": "28992e1d-abb9-417f-8b1b-05e053bee670",
+      "Name": "Properties",
+      "Version": "3.3",
+      "Data": {}
+    },
+    {
+      "ExtensionGuid": "DFBD9CC0-DB40-457A-939E-8C8555555A9D",
+      "Name": "Generative Design",
+      "Version": "8.2",
+      "Data": {}
+    }
+  ],
+  "Author": "Angus O (aoarchi)",
+  "Linting": {
+    "activeLinter": "None",
+    "activeLinterId": "7b75fb44-43fd-4631-a878-29f4d5d8399a",
+    "warningCount": 0,
+    "errorCount": 0
+  },
+  "Bindings": [],
+  "View": {
+    "Dynamo": {
+      "ScaleFactor": 1.0,
+      "HasRunWithoutCrash": true,
+      "IsVisibleInDynamoLibrary": true,
+      "Version": "3.3.0.6316",
+      "RunType": "Manual",
+      "RunPeriod": "1000"
+    },
+    "Camera": {
+      "Name": "_Background Preview",
+      "EyeX": -17.0,
+      "EyeY": 24.0,
+      "EyeZ": 50.0,
+      "LookX": 12.0,
+      "LookY": -13.0,
+      "LookZ": -58.0,
+      "UpX": 0.0,
+      "UpY": 1.0,
+      "UpZ": 0.0
+    },
+    "ConnectorPins": [],
+    "NodeViews": [
+      {
+        "Id": "6c1c8a8230d6423e80a9ad09a6bd3abb",
+        "Name": "Worksets From Excel",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 247.86690689661532,
+        "Y": 166.72363155328554
+      },
+      {
+        "Id": "bf4e4ecfe39d49fc8d3a64534733f7a1",
+        "Name": "Watch",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": true,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 571.7537091988129,
+        "Y": 166.72363155328554
+      },
+      {
+        "Id": "2ecc5429bedd4fe9bdb267045afe01e9",
+        "Name": "Excel workset list",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": -16.019895405582247,
+        "Y": 166.72363155328554
+      }
+    ],
+    "Annotations": [],
+    "X": -6.685889668164236,
+    "Y": 155.59487089783732,
+    "Zoom": 0.44890788483109656
+  }
+}

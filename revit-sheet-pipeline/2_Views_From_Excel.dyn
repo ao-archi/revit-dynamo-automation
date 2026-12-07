@@ -1,0 +1,275 @@
+{
+  "Uuid": "7af548c3-09ac-453b-839a-1c83c67523af",
+  "IsCustomNode": false,
+  "Description": "Creates a floor plan for each PLAN row of the Excel sheet list, finding its level and view template from the row's name, and sets the VIEW STAGE parameter. Views that already exist are skipped.",
+  "Name": "Views_From_Excel",
+  "ElementResolver": {
+    "ResolutionMap": {}
+  },
+  "Inputs": [
+    {
+      "Id": "745aed7f52c843d9b5b7dbbb800326ae",
+      "Name": "Excel sheet list",
+      "Type": "string",
+      "Type2": "string",
+      "Value": ".\\sheet-list-example.xlsx",
+      "Description": "The same sheet list as graph 1."
+    },
+    {
+      "Id": "9d0d1fe47bc34e9e8dfa6c808906e131",
+      "Name": "Stage",
+      "Type": "string",
+      "Type2": "string",
+      "Value": "DD",
+      "Description": "Written to VIEW STAGE, and the prefix of the view templates to use (DD - ...)."
+    }
+  ],
+  "Outputs": [
+    {
+      "Id": "2c61a1297b2741078b7b872eb02b4f63",
+      "Name": "Creation",
+      "Type": "unknown",
+      "InitialValue": "",
+      "Description": "Visualizes a node's output"
+    }
+  ],
+  "Nodes": [
+    {
+      "ConcreteType": "PythonNodeModels.PythonNode, PythonNodeModels",
+      "Code": "import clr\r\nclr.AddReference('RevitAPI')\r\nclr.AddReference('RevitServices')\r\nfrom Autodesk.Revit.DB import *\r\nfrom RevitServices.Persistence import DocumentManager\r\nfrom RevitServices.Transactions import TransactionManager\r\nimport zipfile\r\nimport xml.etree.ElementTree as ET\r\n\r\ndoc = DocumentManager.Instance.CurrentDBDocument\r\n\r\nexcel_path  = str(IN[0]).strip()\r\nstage_value = str(IN[1]).strip() if IN[1] else \"\"\r\n\r\n# ------------------------------------------------------------------\r\n# 1) Read Excel (xlsx)\r\n# ------------------------------------------------------------------\r\nNS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'\r\nshared = []\r\nsheet_data = []\r\ntry:\r\n    with zipfile.ZipFile(excel_path) as z:\r\n        if 'xl/sharedStrings.xml' in z.namelist():\r\n            for si in ET.parse(z.open('xl/sharedStrings.xml')).findall('.//{%s}si' % NS):\r\n                t = si.find('.//{%s}t' % NS)\r\n                shared.append(t.text if t is not None and t.text else '')\r\n        for row in ET.parse(z.open('xl/worksheets/sheet1.xml')).findall('.//{%s}row' % NS):\r\n            vals = []\r\n            for c in row.findall('{%s}c' % NS):\r\n                v = c.find('{%s}v' % NS)\r\n                if v is None:\r\n                    vals.append('')\r\n                elif c.get('t') == 's':\r\n                    vals.append(shared[int(v.text)])\r\n                else:\r\n                    vals.append(v.text or '')\r\n            if len(vals) >= 2 and vals[0].strip() and vals[1].strip():\r\n                sheet_data.append((vals[0].strip(), vals[1].strip()))\r\nexcept Exception as e:\r\n    OUT = [\"ERROR reading Excel: \" + str(e)]\r\n    raise\r\n\r\n# ------------------------------------------------------------------\r\n# 2) Filter to rows containing \"PLAN\"\r\n# ------------------------------------------------------------------\r\nplan_rows = [(num, name) for num, name in sheet_data if \"PLAN\" in name.upper()]\r\nskipped_filter = [num + \" - \" + name for num, name in sheet_data if \"PLAN\" not in name.upper()]\r\n\r\n# ------------------------------------------------------------------\r\n# 3) View template auto-discovery\r\n#    Scans the project for view templates named like \"DD - NNN - SUFFIX\"\r\n#    and builds the prefix -> suffix map automatically.\r\n# ------------------------------------------------------------------\r\nTEMPLATE_PREFIX = \"DD - \"\r\n\r\ndef build_template_map_from_project():\r\n    \"\"\"\r\n    Scan all view templates in the project.\r\n    Matches names like: \"DD - 220 - MASONRY PLAN\"\r\n    Returns dict: {\"220\": \"MASONRY PLAN\"}\r\n    \"\"\"\r\n    auto_map = {}\r\n    for t in FilteredElementCollector(doc).OfClass(View):\r\n        if not t.IsTemplate:\r\n            continue\r\n        n = t.Name\r\n        if not n.upper().startswith(TEMPLATE_PREFIX.upper()):\r\n            continue\r\n        parts = [p.strip() for p in n.split(\" - \")]\r\n        if len(parts) >= 3 and parts[1].isdigit() and len(parts[1]) == 3:\r\n            prefix3 = parts[1]\r\n            suffix  = \" - \".join(parts[2:])\r\n            auto_map[prefix3] = suffix\r\n    return auto_map\r\n\r\n# Auto-discover from the project (takes priority)\r\nTEMPLATE_SUFFIX_MAP_AUTO = build_template_map_from_project()\r\n\r\n# Hard-coded fallback (used only when a prefix has no template in the project)\r\nTEMPLATE_SUFFIX_MAP_FALLBACK = {\r\n    \"200\": \"GA FLOOR PLAN\",\r\n    \"210\": \"STRUCTURAL PLAN\",\r\n    \"220\": \"MASONRY PLAN\",\r\n    \"230\": \"PARTITION PLAN\",\r\n    \"240\": \"RCP\",\r\n    \"270\": \"ELECTRICAL PLAN\",\r\n    \"275\": \"RCP - LIGHTING LAYOUT\",\r\n    \"500\": \"STAIR PLANS\",\r\n    \"510\": \"STAIR & RAMP PLANS\",\r\n    \"600\": \"TYPICAL DETAIL KEY PLAN\",\r\n    \"610\": \"DETAIL SECTIONS\",\r\n    \"700\": \"WINDOW AND GLAZED DOOR KEY PLAN\",\r\n    \"750\": \"PRECAST DETAIL PLANS\",\r\n    \"770\": \"GA PAINTING PLAN\",\r\n    \"800\": \"UNIT MATRIX PLANS\",\r\n    \"810\": \"AWNING\",\r\n    \"900\": \"UNIT PLAN\",\r\n}\r\n\r\n# Merge: auto-discovered entries win, fallback fills gaps\r\nTEMPLATE_SUFFIX_MAP = {**TEMPLATE_SUFFIX_MAP_FALLBACK, **TEMPLATE_SUFFIX_MAP_AUTO}\r\n\r\ndef template_name_for(sheet_number, sheet_name):\r\n    prefix3 = sheet_number.split('-')[0]\r\n    suffix = TEMPLATE_SUFFIX_MAP.get(prefix3)\r\n    if suffix is None:\r\n        # RCP override for floor plans that should be RCPs\r\n        u = sheet_name.upper()\r\n        if \"REFLECTED CEILING\" in u:\r\n            suffix = \"RCP\"\r\n        else:\r\n            suffix = \"GA FLOOR PLAN\"\r\n    return TEMPLATE_PREFIX + prefix3 + \" - \" + suffix\r\n\r\n# ------------------------------------------------------------------\r\n# 4) Level keyword map\r\n# ------------------------------------------------------------------\r\nLEVEL_KEYWORDS = [\r\n    (\"BASEMENT 04\",            \"BASEMENT 03\"),\r\n    (\"BASEMENT 03\",            \"BASEMENT 03\"),\r\n    (\"BASEMENT 02\",            \"BASEMENT 02\"),\r\n    (\"BASEMENT 01\",            \"BASEMENT 01\"),\r\n    (\"GROUND\",                 \"GROUND FLOOR\"),\r\n    (\"LEVEL 01 (SERVICES)\",    \"LEVEL 01\"),\r\n    (\"LEVEL 01\",               \"LEVEL 01\"),\r\n    (\"LEVEL 02 (MEZZANINE)\",   \"LEVEL 02\"),\r\n    (\"LEVEL 02\",               \"LEVEL 02\"),\r\n    (\"LEVEL 03 (TRANSFER)\",    \"LEVEL 03\"),\r\n    (\"LEVEL 03\",               \"LEVEL 03\"),\r\n    (\"LEVEL 04\",               \"LEVEL 04\"),\r\n    (\"LEVEL 05\",               \"LEVEL 05\"),\r\n    (\"LEVEL 06\",               \"LEVEL 06\"),\r\n    (\"LEVEL 07\",               \"LEVEL 07\"),\r\n    (\"LEVEL 08\",               \"LEVEL 08\"),\r\n    (\"LEVEL 09\",               \"LEVEL 09\"),\r\n    (\"LEVEL 10\",               \"LEVEL 10\"),\r\n    (\"LEVEL 11\",               \"LEVEL 11\"),\r\n    (\"LEVEL 12\",               \"LEVEL 12\"),\r\n    (\"LEVEL 13\",               \"LEVEL 13\"),\r\n    (\"LEVEL 14\",               \"LEVEL 14\"),\r\n    (\"LEVEL 15\",               \"LEVEL 15\"),\r\n    (\"LEVEL 16\",               \"LEVEL 16\"),\r\n    (\"LEVEL 17\",               \"LEVEL 17\"),\r\n    (\"LEVEL 18\",               \"LEVEL 18\"),\r\n    (\"TYPICAL LEVEL (EVEN)\",   \"LEVEL 05\"),\r\n    (\"TYPICAL LEVEL (ODD)\",    \"LEVEL 05\"),\r\n    (\"TYPICAL LEVEL\",          \"LEVEL 05\"),\r\n    (\"TYPICAL APARTMENT LEVEL\",\"LEVEL 05\"),\r\n    (\"ROOF TERRACE UNDERCROFT\",\"ROOF UNDERCROFT\"),\r\n    (\"ROOFTOP GARDEN\",         \"ROOFTOP GARDEN\"),\r\n    (\"ROOF TERRACE\",           \"ROOF\"),\r\n    (\"ROOF\",                   \"ROOF\"),\r\n]\r\n\r\nall_levels = {lv.Name: lv for lv in FilteredElementCollector(doc).OfClass(Level)}\r\n\r\ndef find_level_for(sheet_name):\r\n    parts = [p.strip() for p in sheet_name.upper().split(\" - \")]\r\n    for p in sorted(parts, key=len, reverse=True):\r\n        for lvl_name, lvl_el in all_levels.items():\r\n            if p == lvl_name.upper():\r\n                return lvl_el\r\n    for p in parts:\r\n        if \" TO \" in p:\r\n            a, b = [s.strip() for s in p.split(\" TO \", 1)]\r\n            for k, v in LEVEL_KEYWORDS:\r\n                if k.upper() in a.upper() or k.upper() in b.upper():\r\n                    if v in all_levels:\r\n                        return all_levels[v]\r\n    for k, v in sorted(LEVEL_KEYWORDS, key=lambda x: -len(x[0])):\r\n        if k.upper() in sheet_name.upper():\r\n            if v in all_levels:\r\n                return all_levels[v]\r\n    return None\r\n\r\n# ------------------------------------------------------------------\r\n# 5) View family types\r\n# ------------------------------------------------------------------\r\nfloor_vft = None\r\nceiling_vft = None\r\nfor vft in FilteredElementCollector(doc).OfClass(ViewFamilyType):\r\n    try:\r\n        fam = vft.ViewFamily\r\n    except Exception:\r\n        continue\r\n    if fam == ViewFamily.FloorPlan and floor_vft is None:\r\n        floor_vft = vft\r\n    elif fam == ViewFamily.CeilingPlan and ceiling_vft is None:\r\n        ceiling_vft = vft\r\n\r\n# ------------------------------------------------------------------\r\n# 6) View template lookup (all view templates in the project)\r\n# ------------------------------------------------------------------\r\ntemplate_lookup = {}\r\nfor t in FilteredElementCollector(doc).OfClass(View):\r\n    if t.IsTemplate:\r\n        template_lookup[t.Name] = t\r\n\r\n# ------------------------------------------------------------------\r\n# 7) Existing view names (ViewPlan / ViewSection / View3D only)\r\n# ------------------------------------------------------------------\r\nexisting_views = set()\r\nfor v in FilteredElementCollector(doc).OfClass(ViewPlan):\r\n    if v and not v.IsTemplate:\r\n        existing_views.add(v.Name)\r\nfor v in FilteredElementCollector(doc).OfClass(ViewSection):\r\n    if v and not v.IsTemplate:\r\n        existing_views.add(v.Name)\r\nfor v in FilteredElementCollector(doc).OfClass(View3D):\r\n    if v and not v.IsTemplate:\r\n        existing_views.add(v.Name)\r\n\r\n# ------------------------------------------------------------------\r\n# 8) Resolve the \"View Stage\" parameter\r\n# ------------------------------------------------------------------\r\ndef get_view_stage_param(view):\r\n    for nm in (\"VIEW STAGE\", \"View Stage\", \"ViewStage\", \"Stage\"):\r\n        p = view.LookupParameter(nm)\r\n        if p and p.StorageType == StorageType.String and not p.IsReadOnly:\r\n            return p\r\n    for p in view.Parameters:\r\n        try:\r\n            if (p.Definition.Name.upper() == \"VIEW STAGE\"\r\n                and p.StorageType == StorageType.String\r\n                and not p.IsReadOnly):\r\n                return p\r\n        except Exception:\r\n            pass\r\n    return None\r\n\r\n# ------------------------------------------------------------------\r\n# 9) Create views\r\n# ------------------------------------------------------------------\r\ncreated, skipped, errors = [], [], []\r\n\r\nTransactionManager.Instance.EnsureInTransaction(doc)\r\n\r\nfor num, name in plan_rows:\r\n    if name in existing_views:\r\n        skipped.append(name + \"  (view already exists)\")\r\n        continue\r\n\r\n    tname = template_name_for(num, name)\r\n    template = template_lookup.get(tname)\r\n    if template is None:\r\n        prefix3 = num.split('-')[0]\r\n        candidates = [k for k in template_lookup if k.startswith(TEMPLATE_PREFIX + prefix3 + \" - \")]\r\n        sug = \"  Available for \" + prefix3 + \": \" + \", \".join(candidates) if candidates else \"  (none in project)\"\r\n        errors.append(num + \"  TEMPLATE NOT FOUND: \" + tname + sug)\r\n        continue\r\n\r\n    is_rcp = \"RCP\" in tname.upper()\r\n    vft    = ceiling_vft if is_rcp else floor_vft\r\n    if vft is None:\r\n        errors.append(num + \"  NO VIEW FAMILY TYPE for \" + (\"RCP\" if is_rcp else \"FloorPlan\"))\r\n        continue\r\n\r\n    level = find_level_for(name)\r\n    if level is None and not is_rcp:\r\n        errors.append(num + \"  LEVEL NOT FOUND in name: \" + name)\r\n        continue\r\n    if level is None and is_rcp:\r\n        level = all_levels.get(\"GROUND FLOOR\")\r\n\r\n    try:\r\n        new_view = ViewPlan.Create(doc, vft.Id, level.Id)\r\n        new_view.Name = name\r\n        new_view.ViewTemplateId = template.Id\r\n\r\n        if stage_value:\r\n            p = get_view_stage_param(new_view)\r\n            if p is not None:\r\n                p.Set(stage_value)\r\n            else:\r\n                errors.append(num + \"  WARN: 'VIEW STAGE' param not found / not a writable string on view\")\r\n\r\n        created.append(num + \" - \" + name + \"  [Lvl: \" + level.Name + \", Tmpl: \" + tname + \"]\")\r\n    except Exception as ex:\r\n        errors.append(num + \"  ERROR: \" + str(ex))\r\n\r\nTransactionManager.Instance.TransactionTaskDone()\r\n\r\n# Report which templates were auto-discovered\r\ndiscovered = sorted(TEMPLATE_SUFFIX_MAP_AUTO.keys())\r\nfallback_used = sorted([k for k in TEMPLATE_SUFFIX_MAP_FALLBACK if k not in TEMPLATE_SUFFIX_MAP_AUTO])\r\n\r\nOUT = [str(len(created)) + \" created, \" + str(len(skipped)) + \" skipped, \" + str(len(errors)) + \" errors\",\r\n       \"Auto-discovered templates (\" + str(len(discovered)) + \"): \" + \", \".join(discovered),\r\n       \"Fallback templates used (\" + str(len(fallback_used)) + \"): \" + \", \".join(fallback_used),\r\n       \"Created:\", created,\r\n       \"Skipped:\", skipped,\r\n       \"Errors:\", errors,\r\n       \"Filtered out (no PLAN):\", skipped_filter]\r\n",
+      "Engine": "CPython3",
+      "VariableInputPorts": true,
+      "Id": "e2e87af0f9c3457b807aa421a977571d",
+      "NodeType": "PythonScriptNode",
+      "Inputs": [
+        {
+          "Id": "3deed9c75ae044759f5a5d42b249f0f3",
+          "Name": "IN[0]",
+          "Description": "Input #0",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "f611cc6f89b845cf94027e56ebcdd486",
+          "Name": "IN[1]",
+          "Description": "Input #1",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Outputs": [
+        {
+          "Id": "133e94e01bab40afa22ccaa7ab8599c5",
+          "Name": "OUT",
+          "Description": "Result of the python script",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Runs an embedded Python script."
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.Filename, CoreNodeModels",
+      "Id": "745aed7f52c843d9b5b7dbbb800326ae",
+      "NodeType": "ExtensionNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "2eaf3cff2a034f3e80863222b29a0cd8",
+          "Name": "",
+          "Description": "File Path",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Allows you to select a file on the system and returns its file path",
+      "HintPath": "",
+      "InputValue": ".\\sheet-list-example.xlsx"
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.StringInput, CoreNodeModels",
+      "Id": "9d0d1fe47bc34e9e8dfa6c808906e131",
+      "NodeType": "StringInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "f9e769cad2c94e22a04d98531785da59",
+          "Name": "",
+          "Description": "String",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Creates a string",
+      "InputValue": "DD"
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Watch, CoreNodeModels",
+      "WatchWidth": 1129.6,
+      "WatchHeight": 735.2,
+      "Id": "2c61a1297b2741078b7b872eb02b4f63",
+      "NodeType": "ExtensionNode",
+      "Inputs": [
+        {
+          "Id": "012f7c27e28d406388b75b86e0bb699e",
+          "Name": "",
+          "Description": "Node to show output from",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Outputs": [
+        {
+          "Id": "fcf0cc8cb54046078fae0dd05e97aa3d",
+          "Name": "",
+          "Description": "Node output",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Visualizes a node's output"
+    }
+  ],
+  "Connectors": [
+    {
+      "Start": "133e94e01bab40afa22ccaa7ab8599c5",
+      "End": "012f7c27e28d406388b75b86e0bb699e",
+      "Id": "56927f939a3d46ec91ebfa67eb4651e7",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "2eaf3cff2a034f3e80863222b29a0cd8",
+      "End": "3deed9c75ae044759f5a5d42b249f0f3",
+      "Id": "0544edc7bf8e4bc789faa9afd0541dd9",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "f9e769cad2c94e22a04d98531785da59",
+      "End": "f611cc6f89b845cf94027e56ebcdd486",
+      "Id": "928cda11d6f24bdfb620d427035cecfa",
+      "IsHidden": "False"
+    }
+  ],
+  "Dependencies": [],
+  "NodeLibraryDependencies": [
+    {
+      "Name": "sheet-list-example.xlsx",
+      "ReferenceType": "External",
+      "Nodes": [
+        "745aed7f52c843d9b5b7dbbb800326ae"
+      ]
+    }
+  ],
+  "EnableLegacyPolyCurveBehavior": true,
+  "Thumbnail": "",
+  "GraphDocumentationURL": null,
+  "ExtensionWorkspaceData": [
+    {
+      "ExtensionGuid": "28992e1d-abb9-417f-8b1b-05e053bee670",
+      "Name": "Properties",
+      "Version": "3.3",
+      "Data": {}
+    },
+    {
+      "ExtensionGuid": "DFBD9CC0-DB40-457A-939E-8C8555555A9D",
+      "Name": "Generative Design",
+      "Version": "8.2",
+      "Data": {}
+    }
+  ],
+  "Author": "Angus O (aoarchi)",
+  "Linting": {
+    "activeLinter": "None",
+    "activeLinterId": "7b75fb44-43fd-4631-a878-29f4d5d8399a",
+    "warningCount": 0,
+    "errorCount": 0
+  },
+  "Bindings": [],
+  "View": {
+    "Dynamo": {
+      "ScaleFactor": 1.0,
+      "HasRunWithoutCrash": true,
+      "IsVisibleInDynamoLibrary": true,
+      "Version": "3.3.0.6316",
+      "RunType": "Manual",
+      "RunPeriod": "1000"
+    },
+    "Camera": {
+      "Name": "_Background Preview",
+      "EyeX": -17.0,
+      "EyeY": 24.0,
+      "EyeZ": 50.0,
+      "LookX": 12.0,
+      "LookY": -13.0,
+      "LookZ": -58.0,
+      "UpX": 0.0,
+      "UpY": 1.0,
+      "UpZ": 0.0
+    },
+    "ConnectorPins": [],
+    "NodeViews": [
+      {
+        "Id": "e2e87af0f9c3457b807aa421a977571d",
+        "Name": "Views Script",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 1354.4,
+        "Y": 614.4000000000001
+      },
+      {
+        "Id": "745aed7f52c843d9b5b7dbbb800326ae",
+        "Name": "Excel sheet list",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 720.2161407507627,
+        "Y": 510.3850601288857
+      },
+      {
+        "Id": "9d0d1fe47bc34e9e8dfa6c808906e131",
+        "Name": "Stage",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 977.2593193089533,
+        "Y": 646.033724817313
+      },
+      {
+        "Id": "2c61a1297b2741078b7b872eb02b4f63",
+        "Name": "Creation",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": true,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 1697.9650602063004,
+        "Y": 635.1519810385757
+      }
+    ],
+    "Annotations": [],
+    "X": -2235.4347786288126,
+    "Y": -303.06397381396573,
+    "Zoom": 1.2940685454138692
+  }
+}

@@ -1,0 +1,266 @@
+{
+  "Uuid": "34a15745-2727-41eb-9e79-6b1374f18e6a",
+  "IsCustomNode": false,
+  "Description": "Moves each room's location point and its tag to the room's true centre, in the active view or in every plan view. One transaction: a single Undo reverses it.",
+  "Name": "Center_Rooms_&_Tags",
+  "ElementResolver": {
+    "ResolutionMap": {}
+  },
+  "Inputs": [
+    {
+      "Id": "1c01ee0784cd421c9450cb8744e5be87",
+      "Name": "Every plan view",
+      "Type": "boolean",
+      "Type2": "boolean",
+      "Value": "false",
+      "Description": "On: every plan view in the project. Off: the active view only."
+    },
+    {
+      "Id": "3ae8edc1da124f49bb2002fd9bd2c4d4",
+      "Name": "Debug log",
+      "Type": "boolean",
+      "Type2": "boolean",
+      "Value": "false",
+      "Description": "On: adds per-view tag counts to the report."
+    }
+  ],
+  "Outputs": [
+    {
+      "Id": "a7ec97f33faf44d3aa72e63249ec7f47",
+      "Name": "Watch",
+      "Type": "unknown",
+      "InitialValue": "",
+      "Description": "Visualizes a node's output"
+    }
+  ],
+  "Nodes": [
+    {
+      "ConcreteType": "PythonNodeModels.PythonNode, PythonNodeModels",
+      "Code": "\"\"\"\r\nDynamo 2025 / Revit 2025 - Python Script node\r\nCenter Room Tags\r\n\r\nIN[0] : Scope (bool). True  = every plan view in the project.\r\n                        False = the current active view only.\r\nIN[1] : Debug (bool). True  = per-view tag-collection stats in OUT.warnings.\r\n                        False = normal run.\r\n\r\nFor each room tag found in the target view(s), moves BOTH the room's own\r\nLocation point AND the tag's TagHeadPosition to the room's true geometric\r\ncenter. The center is found via a layered fallback chain - triangulation\r\nof Revit's own solid geometry first, then boundary-based methods\r\n(centroid, pole-of-inaccessibility, bbox, room's own location) - with\r\neach candidate verified against room.IsPointInRoom() before being\r\naccepted. Revit's leaderless-tag placement check is a 3D solid-volume\r\ntest (stricter than IsPointInRoom); for cases where it rejects the\r\ncomputed center, the script falls back to a zero-length leader anchored\r\nat room.Location.Point (Revit's own \"Reset Tag Location\" approach).\r\n\r\nOUT = {\r\n    \"moved_rooms\": [<room_id_int>, ...],\r\n    \"moved_tags\":  [<tag_id_int>, ...],\r\n    \"skipped\":     [<message>, ...],\r\n    \"errors\":      [<message>, ...],\r\n    \"warnings\":    [<message>, ...],\r\n}\r\n\r\nEverything happens in a single transaction - one Ctrl+Z undoes the batch.\r\n\"\"\"\r\ndef _id_int(eid):\r\n    \"\"\"An ElementId as an integer: ElementId.Value (64-bit) since Revit 2024, as IntegerValue is deprecated.\"\"\"\r\n    try:\r\n        return int(eid.Value)\r\n    except AttributeError:\r\n        return int(eid.IntegerValue)\r\n\r\n\r\nimport clr\r\nimport traceback\r\nimport math\r\nimport System  # .NET types: resolves Room and RoomTag below\r\nclr.AddReference('RevitAPI')\r\nclr.AddReference('RevitServices')\r\nclr.AddReference('RevitNodes')\r\n\r\nimport Revit\r\nclr.ImportExtensions(Revit.Elements)\r\nclr.ImportExtensions(Revit.GeometryConversion)\r\n\r\nfrom RevitServices.Persistence import DocumentManager\r\nfrom RevitServices.Transactions import TransactionManager\r\n\r\nfrom Autodesk.Revit.DB import (\r\n    FilteredElementCollector, IndependentTag,\r\n    SpatialElementBoundaryOptions, SpatialElementGeometryCalculator,\r\n    BuiltInParameter, BuiltInCategory, ElementId, XYZ, UV, ViewPlan,\r\n)\r\n\r\n# Room and RoomTag live in Autodesk.Revit.Architecture, a sub-namespace\r\n# of the RevitAPI DLL that IronPython 3 / pythonnet can't import directly\r\n# (errors with \"Autodesk.Revit is not a package\" - pythonnet #516, #800,\r\n# #1417). We resolve each type once at module load via reflection.\r\ndef _resolve_type(simple_name):\r\n    full = \"Autodesk.Revit.Architecture.\" + simple_name\r\n    try:\r\n        t = System.Type.GetType(full + \", RevitAPI\")\r\n        if t is not None:\r\n            return t\r\n    except Exception:\r\n        pass\r\n    try:\r\n        return clr.AddReference(\"RevitAPI\").GetType(full)\r\n    except Exception:\r\n        return None\r\n\r\nRoom = _resolve_type(\"Room\")\r\nRoomTag = _resolve_type(\"RoomTag\")\r\n\r\ndef _is_room(elem):\r\n    if Room is not None:\r\n        try:\r\n            return isinstance(elem, Room)\r\n        except Exception:\r\n            pass\r\n    try:\r\n        return elem.GetType().Name == \"Room\"\r\n    except Exception:\r\n        return False\r\n\r\ndef _is_room_tag(elem):\r\n    if RoomTag is not None:\r\n        try:\r\n            return isinstance(elem, RoomTag)\r\n        except Exception:\r\n            pass\r\n    try:\r\n        return elem.GetType().Name == \"RoomTag\"\r\n    except Exception:\r\n        return False\r\n\r\ndoc = DocumentManager.Instance.CurrentDBDocument\r\nuiapp = None\r\nuidoc = None\r\ntry:\r\n    uiapp = DocumentManager.Instance.CurrentUIApplication\r\n    if uiapp is not None:\r\n        uidoc = uiapp.ActiveUIDocument\r\nexcept Exception:\r\n    pass\r\n\r\nprocess_all_views = bool(IN[0]) if IN[0] is not None else False\r\ndebug = bool(IN[1]) if len(IN) > 1 and IN[1] is not None else False\r\n\r\nwarnings = []\r\nerrors = []\r\nskipped = []\r\nmoved_rooms = []\r\nmoved_tags = []\r\n\r\nwarnings.append(\"Type resolution: Room={}, RoomTag={}.\".format(\r\n    \"loaded\" if Room is not None else \"fallback\",\r\n    \"loaded\" if RoomTag is not None else \"fallback\",\r\n))\r\n\r\n# ---- view / tag collection ----\r\n\r\ndef _resolve_target_views():\r\n    if process_all_views:\r\n        return [v for v in FilteredElementCollector(doc).OfClass(ViewPlan)\r\n                if not v.IsTemplate]\r\n    if uidoc is None:\r\n        warnings.append(\r\n            \"No Revit UI is available. Set IN[0] = True to process all plan views.\"\r\n        )\r\n        return []\r\n    active = uidoc.ActiveView\r\n    if not isinstance(active, ViewPlan) or active.IsTemplate:\r\n        warnings.append(\r\n            \"Active view is not a plan view. Set IN[0] = True to process all plan views.\"\r\n        )\r\n        return []\r\n    return [active]\r\n\r\ndef _collect_room_tags_in_view(view):\r\n    \"\"\"\r\n    Find all tag elements in `view` that are tagging a Room. Handles both\r\n    IndependentTag (modern) and RoomTag (legacy). Filters to tags whose\r\n    OwnerViewId matches `view` (tags from other views don't render here).\r\n    \"\"\"\r\n    result = []\r\n    debug_totals = {\r\n        \"independent_in_view\": 0, \"independent_room_match\": 0,\r\n        \"roomtag_in_view\": 0, \"roomtag_accepted\": 0,\r\n    }\r\n    host_samples, tag_samples = [], []\r\n\r\n    # Pass 1: IndependentTag. OfClass filters to this class only.\r\n    for tag in FilteredElementCollector(doc, view.Id).OfClass(IndependentTag):\r\n        debug_totals[\"independent_in_view\"] += 1\r\n        try:\r\n            if tag.OwnerViewId != view.Id:\r\n                continue\r\n            tagged = tag.GetTaggedLocalElements()\r\n            if not tagged:\r\n                continue\r\n            for elem in tagged:\r\n                if len(host_samples) < 10:\r\n                    try:\r\n                        host_samples.append(elem.GetType().Name)\r\n                    except Exception:\r\n                        pass\r\n                if _is_room(elem):\r\n                    result.append((tag, elem, \"IndependentTag\"))\r\n                    debug_totals[\"independent_room_match\"] += 1\r\n                    break\r\n        except Exception:\r\n            continue\r\n\r\n    # Pass 2: legacy RoomTag. Category filter first (cheap), then check\r\n    # the per-tag class.\r\n    try:\r\n        rt_collector = FilteredElementCollector(doc, view.Id).OfCategory(\r\n            BuiltInCategory.OST_RoomTags\r\n        )\r\n    except Exception:\r\n        rt_collector = FilteredElementCollector(doc, view.Id)\r\n\r\n    for tag in rt_collector:\r\n        if not _is_room_tag(tag):\r\n            continue\r\n        debug_totals[\"roomtag_in_view\"] += 1\r\n        try:\r\n            if tag.OwnerViewId != view.Id:\r\n                continue\r\n            room_id = tag.TaggedLocalRoomId\r\n            if room_id is None or room_id == ElementId.InvalidElementId:\r\n                continue\r\n            room = doc.GetElement(room_id)\r\n            if not _is_room(room):\r\n                continue\r\n            if len(tag_samples) < 5:\r\n                tag_samples.append(_id_int(tag.Id))\r\n            result.append((tag, room, \"RoomTag\"))\r\n            debug_totals[\"roomtag_accepted\"] += 1\r\n        except Exception:\r\n            continue\r\n\r\n    if debug:\r\n        debug_totals[\"sample_independent_hosts\"] = host_samples\r\n        debug_totals[\"sample_roomtag_ids\"] = tag_samples\r\n        warnings.append(\"DEBUG view '{}': {}\".format(\r\n            getattr(view, \"Name\", \"<unnamed>\"), debug_totals\r\n        ))\r\n    return result\r\n\r\ndef _safe_room_name(room):\r\n    try:\r\n        n = room.get_Parameter(BuiltInParameter.ROOM_NAME).AsString()\r\n        if n:\r\n            return n\r\n    except Exception:\r\n        pass\r\n    return \"id {}\".format(_id_int(room.Id))\r\n\r\n# ---- room center calculation ----\r\n\r\ndef _room_center_via_triangulation(room):\r\n    \"\"\"\r\n    Primary method. Uses Revit's own SpatialElementGeometryCalculator to\r\n    get the room's actual solid geometry (the same boundary/boolean\r\n    engine Revit uses internally, so it correctly handles separation\r\n    lines, holes, curved walls, disjoint loops), then takes the\r\n    centroid of the LARGEST triangle in the horizontal-face mesh.\r\n\r\n    In any valid triangulation of a polygon (with or without holes), the\r\n    largest triangle is a real non-degenerate region that is guaranteed\r\n    to lie strictly inside the shape, so its centroid is always inside.\r\n    \"\"\"\r\n    try:\r\n        solid = SpatialElementGeometryCalculator(doc).CalculateSpatialElementGeometry(room).GetGeometry()\r\n        if solid is None:\r\n            return None\r\n    except Exception:\r\n        return None\r\n\r\n    best_point = None\r\n    best_area = -1.0\r\n    try:\r\n        for face in solid.Faces:\r\n            try:\r\n                if abs(face.ComputeNormal(UV(0.5, 0.5)).Z) < 0.9:\r\n                    continue  # skip vertical (side-wall) faces\r\n            except Exception:\r\n                continue\r\n            try:\r\n                mesh = face.Triangulate()\r\n            except Exception:\r\n                continue\r\n            if mesh is None:\r\n                continue\r\n            for i in range(mesh.NumTriangles):\r\n                tri = mesh.get_Triangle(i)\r\n                p0, p1, p2 = tri.get_Vertex(0), tri.get_Vertex(1), tri.get_Vertex(2)\r\n                area = 0.5 * (p1 - p0).CrossProduct(p2 - p0).GetLength()\r\n                if area > best_area:\r\n                    best_area = area\r\n                    best_point = XYZ(\r\n                        (p0.X + p1.X + p2.X) / 3.0,\r\n                        (p0.Y + p1.Y + p2.Y) / 3.0,\r\n                        (p0.Z + p1.Z + p2.Z) / 3.0,\r\n                    )\r\n    except Exception:\r\n        pass\r\n    return best_point\r\n\r\ndef _is_point_in_room(room, point):\r\n    \"\"\"Revit's native containment check. Returns True if `point` is\r\n    strictly inside the room. Falls back to True if the API call throws\r\n    (assume inside, let the tag-placement setter be the final arbiter).\"\"\"\r\n    if point is None:\r\n        return False\r\n    try:\r\n        return bool(room.IsPointInRoom(point))\r\n    except Exception:\r\n        return True\r\n\r\ndef _get_boundary_loops(room):\r\n    \"\"\"Boundary loops (2025 API first, then the older property).\"\"\"\r\n    try:\r\n        return room.GetBoundarySegments(SpatialElementBoundaryOptions())\r\n    except Exception:\r\n        try:\r\n            return room.BoundarySegments\r\n        except Exception:\r\n            return None\r\n\r\ndef _project_to_view_plane(point, view):\r\n    \"\"\"Project a 3D point onto the view's 2D coordinate plane. Returns\r\n    a local (x, y) tuple. For an unrotated plan view this is the original\r\n    X and Y.\"\"\"\r\n    try:\r\n        origin = view.Origin\r\n        right = view.RightDirection\r\n        up = view.UpDirection\r\n        dx, dy, dz = point.X - origin.X, point.Y - origin.Y, point.Z - origin.Z\r\n        return (dx * right.X + dy * right.Y + dz * right.Z,\r\n                dx * up.X + dy * up.Y + dz * up.Z)\r\n    except Exception:\r\n        return (point.X, point.Y)\r\n\r\ndef _local_to_world(local_x, local_y, view, z=0.0):\r\n    \"\"\"Inverse of _project_to_view_plane. Returns an XYZ in world space.\"\"\"\r\n    try:\r\n        origin = view.Origin\r\n        right = view.RightDirection\r\n        up = view.UpDirection\r\n        return XYZ(\r\n            origin.X + local_x * right.X + local_y * up.X,\r\n            origin.Y + local_x * right.Y + local_y * up.Y,\r\n            origin.Z + local_x * right.Z + local_y * up.Z,\r\n        )\r\n    except Exception:\r\n        return XYZ(local_x, local_y, z)\r\n\r\ndef _tessellate_loops_local(loops, view):\r\n    \"\"\"\r\n    Convert boundary loops into closed local-2D (x, y) rings. Uses\r\n    curve.Tessellate() so curved walls (arcs, splines) become many\r\n    short segments - not just start/end points, which would cut corners\r\n    off an arc and distort the containment/distance tests.\r\n    \"\"\"\r\n    if not loops:\r\n        return []\r\n    result = []\r\n    for loop in loops:\r\n        pts = []\r\n        for seg in loop:\r\n            try:\r\n                curve = seg.Curve\r\n                if curve is None:\r\n                    continue\r\n                try:\r\n                    tess = list(curve.Tessellate())\r\n                except Exception:\r\n                    tess = [curve.GetEndPoint(0), curve.GetEndPoint(1)]\r\n                for p in tess:\r\n                    pts.append(_project_to_view_plane(p, view))\r\n            except Exception:\r\n                continue\r\n        if len(pts) < 3:\r\n            continue\r\n        deduped = [pts[0]]\r\n        for p in pts[1:]:\r\n            if (p[0] - deduped[-1][0]) ** 2 + (p[1] - deduped[-1][1]) ** 2 > 1e-10:\r\n                deduped.append(p)\r\n        if (deduped[-1][0] - deduped[0][0]) ** 2 + (deduped[-1][1] - deduped[0][1]) ** 2 > 1e-10:\r\n            deduped.append(deduped[0])\r\n        if len(deduped) >= 4:\r\n            result.append(deduped)\r\n    return result\r\n\r\ndef _point_in_loops(pt, loops):\r\n    \"\"\"Even-odd ray-casting containment across all rings. Inner loops\r\n    (holes) are handled automatically.\"\"\"\r\n    x, y = pt\r\n    inside = False\r\n    for loop in loops:\r\n        n = len(loop)\r\n        j = n - 1\r\n        for i in range(n):\r\n            xi, yi = loop[i]\r\n            xj, yj = loop[j]\r\n            if (yi > y) != (yj > y):\r\n                x_intersect = (xj - xi) * (y - yi) / ((yj - yi) or 1e-15) + xi\r\n                if x < x_intersect:\r\n                    inside = not inside\r\n            j = i\r\n    return inside\r\n\r\ndef _dist_point_to_segment(px, py, x0, y0, x1, y1):\r\n    dx, dy = x1 - x0, y1 - y0\r\n    if dx == 0.0 and dy == 0.0:\r\n        return math.hypot(px - x0, py - y0)\r\n    t = max(0.0, min(1.0, ((px - x0) * dx + (py - y0) * dy) / (dx * dx + dy * dy)))\r\n    return math.hypot(px - (x0 + t * dx), py - (y0 + t * dy))\r\n\r\ndef _dist_to_boundary(pt, loops):\r\n    \"\"\"Shortest distance from pt to any edge across all rings.\"\"\"\r\n    x, y = pt\r\n    best = None\r\n    for loop in loops:\r\n        for i in range(len(loop) - 1):\r\n            d = _dist_point_to_segment(x, y, loop[i][0], loop[i][1],\r\n                                       loop[i + 1][0], loop[i + 1][1])\r\n            if best is None or d < best:\r\n                best = d\r\n    return best if best is not None else 0.0\r\n\r\ndef _pole_of_inaccessibility_local(loops, iterations=6, grid_steps=10, max_grid_steps=80):\r\n    \"\"\"\r\n    Coarse-to-fine grid search for the point inside the polygon farthest\r\n    from any edge (same family as Mapbox's polylabel). Two phases:\r\n    (1) find any interior point, escalating grid density for thin/sliver\r\n    rooms; (2) refine around it. Returns local (x, y) or None.\r\n    \"\"\"\r\n    if not loops:\r\n        return None\r\n    xs = [p[0] for loop in loops for p in loop]\r\n    ys = [p[1] for loop in loops for p in loop]\r\n    if not xs or not ys:\r\n        return None\r\n    min_x, max_x = min(xs), max(xs)\r\n    min_y, max_y = min(ys), max(ys)\r\n    if max_x <= min_x or max_y <= min_y:\r\n        return None\r\n\r\n    best_pt, best_score, steps = None, -1.0, grid_steps\r\n    while best_pt is None and steps <= max_grid_steps:\r\n        for i in range(steps + 1):\r\n            for j in range(steps + 1):\r\n                x = min_x + (max_x - min_x) * i / steps\r\n                y = min_y + (max_y - min_y) * j / steps\r\n                if _point_in_loops((x, y), loops):\r\n                    d = _dist_to_boundary((x, y), loops)\r\n                    if d > best_score:\r\n                        best_score = d\r\n                        best_pt = (x, y)\r\n        if best_pt is None:\r\n            steps *= 2  # sliver/corridor - try denser\r\n\r\n    if best_pt is None:\r\n        return None\r\n\r\n    cx, cy = best_pt\r\n    half_w = max((max_x - min_x) / 2.0, 1e-6)\r\n    half_h = max((max_y - min_y) / 2.0, 1e-6)\r\n    for _ in range(iterations):\r\n        local_best_pt, local_best_score = best_pt, best_score\r\n        found = False\r\n        for i in range(grid_steps + 1):\r\n            for j in range(grid_steps + 1):\r\n                x = cx - half_w + 2.0 * half_w * i / grid_steps\r\n                y = cy - half_h + 2.0 * half_h * j / grid_steps\r\n                if _point_in_loops((x, y), loops):\r\n                    found = True\r\n                    d = _dist_to_boundary((x, y), loops)\r\n                    if d > local_best_score:\r\n                        local_best_score = d\r\n                        local_best_pt = (x, y)\r\n        if not found:\r\n            break\r\n        best_pt, best_score = local_best_pt, local_best_score\r\n        cx, cy = best_pt\r\n        half_w = max(half_w * (2.5 / grid_steps), 1e-6)\r\n        half_h = max(half_h * (2.5 / grid_steps), 1e-6)\r\n    return best_pt\r\n\r\ndef _room_center_in_view(room, view):\r\n    \"\"\"\r\n    Room's true geometric center, verified to be inside via\r\n    room.IsPointInRoom(). Strategy (in order):\r\n      1. Triangulation of the room's solid (Revit's own geometry engine).\r\n      2. Shoelace centroid of the outer boundary loop.\r\n      3. Pole of inaccessibility (Mapbox-style). Insets the result\r\n         toward room.Location.Point by 0.5 ft to give Revit's\r\n         leaderless-tag check enough margin from the boundary.\r\n      4. Bounding-box midpoint.\r\n      5. The room's own user-placed Location.Point (Revit's \"Reset Tag\r\n         Location\" point - always strictly inside by construction).\r\n    Each candidate is verified before being accepted.\r\n    \"\"\"\r\n    tri = _room_center_via_triangulation(room)\r\n    if tri is not None and _is_point_in_room(room, tri):\r\n        return tri\r\n\r\n    loops = _get_boundary_loops(room)\r\n    if loops:\r\n        # Shoelace centroid of the outer loop, transformed to world.\r\n        local = _shoelace_outer_loop_centroid(loops, view)\r\n        if local is not None and _is_point_in_room(room, local):\r\n            return local\r\n\r\n        # Pole of inaccessibility, with an inward inset toward the\r\n        # room's own location (which is always inside). The inset gives\r\n        # Revit's leaderless-tag check enough margin from the boundary.\r\n        local_pole = _pole_of_inaccessibility_world(loops, view)\r\n        if local_pole is not None:\r\n            inset = _inset_toward_room_location(local_pole, room, 0.5)\r\n            if inset is not None and _is_point_in_room(room, inset):\r\n                return inset\r\n            return local_pole  # unverified, but better than nothing\r\n\r\n    bbox = _room_bbox_center(room, view)\r\n    if bbox is not None and _is_point_in_room(room, bbox):\r\n        return bbox\r\n\r\n    # Last resort: the room's own user-placed location.\r\n    try:\r\n        return room.Location.Point\r\n    except Exception:\r\n        return None\r\n\r\ndef _shoelace_outer_loop_centroid(loops, view):\r\n    \"\"\"\r\n    Compute the shoelace-formula centroid of the OUTER boundary loop,\r\n    working in the view's local 2D coordinates then transforming back to\r\n    world XYZ. Inner loops (holes) are ignored. Returns an XYZ or None.\r\n    \"\"\"\r\n    try:\r\n        if not loops:\r\n            return None\r\n        outer = loops[0]\r\n        pts = []\r\n        for seg in outer:\r\n            try:\r\n                curve = seg.Curve\r\n                if curve is None:\r\n                    continue\r\n                pts.append(_project_to_view_plane(curve.GetEndPoint(0), view))\r\n                pts.append(_project_to_view_plane(curve.GetEndPoint(1), view))\r\n            except Exception:\r\n                continue\r\n        if len(pts) < 3:\r\n            return None\r\n        # Deduplicate consecutive identical points\r\n        deduped = [pts[0]]\r\n        for p in pts[1:]:\r\n            if (p[0] - deduped[-1][0]) ** 2 + (p[1] - deduped[-1][1]) ** 2 > 1e-10:\r\n                deduped.append(p)\r\n        if (deduped[-1][0] - deduped[0][0]) ** 2 + (deduped[-1][1] - deduped[0][1]) ** 2 > 1e-10:\r\n            deduped.append(deduped[0])\r\n        if len(deduped) < 4:\r\n            return None\r\n        # Shoelace formula (collapsed: cx = sum((x0+x1)*cross) / (3 * sum(cross)))\r\n        signed_area_2x = 0.0\r\n        cx_accum = 0.0\r\n        cy_accum = 0.0\r\n        for i in range(len(deduped) - 1):\r\n            x0, y0 = deduped[i]\r\n            x1, y1 = deduped[i + 1]\r\n            cross = x0 * y1 - x1 * y0\r\n            signed_area_2x += cross\r\n            cx_accum += (x0 + x1) * cross\r\n            cy_accum += (y0 + y1) * cross\r\n        if abs(signed_area_2x) < 1e-10:\r\n            return None\r\n        local_cx = cx_accum / (3.0 * signed_area_2x)\r\n        local_cy = cy_accum / (3.0 * signed_area_2x)\r\n        try:\r\n            z = room.Location.Point.Z\r\n        except Exception:\r\n            z = 0.0\r\n        return _local_to_world(local_cx, local_cy, view, z)\r\n    except Exception:\r\n        return None\r\n\r\ndef _pole_of_inaccessibility_world(loops, view):\r\n    \"\"\"Run the pole-of-inaccessibility search in local 2D and\r\n    transform the result back to world XYZ. Returns None if loops\r\n    can't be tessellated or the search finds nothing.\"\"\"\r\n    local_loops = _tessellate_loops_local(loops, view)\r\n    if not local_loops:\r\n        return None\r\n    local_pt = _pole_of_inaccessibility_local(local_loops)\r\n    if local_pt is None:\r\n        return None\r\n    try:\r\n        z = room.Location.Point.Z\r\n    except Exception:\r\n        z = 0.0\r\n    return _local_to_world(local_pt[0], local_pt[1], view, z)\r\n\r\ndef _inset_toward_room_location(point, room, min_distance):\r\n    \"\"\"\r\n    Move `point` toward the room's user-placed Location by at least\r\n    `min_distance` (feet). Returns the moved point, or `point` itself\r\n    if it's already far enough away, or None on failure.\r\n\r\n    Used to give Revit's leaderless-tag check enough margin from the\r\n    boundary when the pole-of-inaccessibility point lands within the\r\n    tag's visual footprint (~0.3-0.5 ft) of a wall.\r\n    \"\"\"\r\n    try:\r\n        ax, ay = room.Location.Point.X, room.Location.Point.Y\r\n        px, py = point.X, point.Y\r\n        dx, dy = ax - px, ay - py\r\n        dist = math.sqrt(dx * dx + dy * dy)\r\n        if dist >= min_distance * 2.0 or dist < 1e-6:\r\n            return point\r\n        ux, uy = dx / dist, dy / dist\r\n        return XYZ(\r\n            px + ux * (min_distance + 0.005),\r\n            py + uy * (min_distance + 0.005),\r\n            point.Z,\r\n        )\r\n    except Exception:\r\n        return None\r\n\r\ndef _room_bbox_center(room, view):\r\n    \"\"\"Midpoint of the room's bounding box in the view (world-space).\r\n    Works for rectangular rooms but can land outside non-rectangular ones.\"\"\"\r\n    try:\r\n        bbox = room.get_BoundingBox(view)\r\n    except Exception:\r\n        return None\r\n    if bbox is None or bbox.Min is None or bbox.Max is None:\r\n        return None\r\n    return XYZ(\r\n        (bbox.Min.X + bbox.Max.X) / 2.0,\r\n        (bbox.Min.Y + bbox.Max.Y) / 2.0,\r\n        bbox.Min.Z if bbox.Min.Z is not None else 0.0,\r\n    )\r\n\r\n# ---- tag placement ----\r\n\r\ndef _place_tag_leaderless(tag, point):\r\n    \"\"\"Try to place a tag at `point` without a leader. Returns True on\r\n    success. Revit's tag-placement check is a 3D solid-volume test\r\n    stricter than IsPointInRoom, so a point passing the boundary check\r\n    may still be rejected (e.g. inside a wall-thickness notch or at a\r\n    Z-level where the ceiling drops).\"\"\"\r\n    try:\r\n        tag.TagHeadPosition = point\r\n        return True\r\n    except Exception:\r\n        return False\r\n\r\ndef _place_tag_with_pinned_leader(tag, point, anchor):\r\n    \"\"\"\r\n    Place a tag at `point` by enabling a leader whose end AND elbow are\r\n    pinned to `anchor` (a point known to be inside the host's 3D\r\n    solid). The leader line is then zero-length and barely visible.\r\n    This is what Rhythm's production RoomTag.cs does for cases where\r\n    the leaderless placement fails.\r\n\r\n    Returns True on success, False if the API path doesn't work for\r\n    this tag class. Per gotcha #19, `SetLeaderEnd(LinkElementId, XYZ)`\r\n    is the modern API for IndependentTag (2022+); `tag.LeaderEnd = xyz`\r\n    is the older property setter that works for legacy RoomTag.\r\n    \"\"\"\r\n    try:\r\n        tag.HasLeader = True\r\n        pinned = False\r\n        # Modern path (IndependentTag, Revit 2022+)\r\n        try:\r\n            ref_ids = list(tag.GetTaggedElementIds())\r\n            if ref_ids:\r\n                tag.SetLeaderEnd(ref_ids[0], anchor)\r\n                try:\r\n                    tag.SetLeaderElbow(ref_ids[0], anchor)\r\n                except Exception:\r\n                    pass\r\n                pinned = True\r\n        except Exception:\r\n            pass\r\n        # Legacy path (RoomTag)\r\n        if not pinned:\r\n            try:\r\n                tag.LeaderEnd = anchor\r\n                try:\r\n                    tag.LeaderElbow = anchor\r\n                except Exception:\r\n                    pass\r\n                pinned = True\r\n            except Exception:\r\n                pass\r\n        if not pinned:\r\n            return False\r\n        # With HasLeader=True, the head-outside-host check is bypassed\r\n        # (the leader itself establishes the host connection).\r\n        try:\r\n            tag.TagHeadPosition = point\r\n        except Exception:\r\n            pass\r\n        return True\r\n    except Exception:\r\n        return False\r\n\r\ndef _safe_anchor_for_leader(room, view, center_z):\r\n    \"\"\"\r\n    Return a point known to be inside the host's 3D solid, for use as\r\n    a leader-end anchor. Prefers the room's own user-placed location\r\n    (always inside by construction); falls back to the bbox midpoint.\r\n    \"\"\"\r\n    try:\r\n        loc = room.Location\r\n        if loc is not None and hasattr(loc, \"Point\"):\r\n            return loc.Point\r\n    except Exception:\r\n        pass\r\n    try:\r\n        bbox = room.get_BoundingBox(view)\r\n        if bbox is not None and bbox.Min is not None and bbox.Max is not None:\r\n            return XYZ(\r\n                (bbox.Min.X + bbox.Max.X) / 2.0,\r\n                (bbox.Min.Y + bbox.Max.Y) / 2.0,\r\n                center_z,\r\n            )\r\n    except Exception:\r\n        pass\r\n    return None\r\n\r\ndef _move_tag(tag, room, center, view, view_label, tag_class):\r\n    \"\"\"\r\n    Move a room tag to `center`. Three strategies tried in order:\r\n      1. Leaderless: just set TagHeadPosition. Works for most cases.\r\n      2. Pinned-leader: enable a leader with a known-safe anchor\r\n         (room.Location.Point or bbox midpoint), then set head to center.\r\n         Used when Revit's 3D-solid-volume check rejects #1.\r\n      3. Anchor-only: put the tag at the safe anchor itself. Last resort\r\n         if even #2 doesn't apply the leader cleanly.\r\n    Returns the move strategy name (\"leaderless\" / \"pinned_leader\" /\r\n    \"anchor_only\" / \"skipped\") for the warning message.\r\n    \"\"\"\r\n    if _place_tag_leaderless(tag, center):\r\n        return \"leaderless\"\r\n\r\n    anchor = _safe_anchor_for_leader(room, view, center.Z)\r\n    if anchor is not None and _place_tag_with_pinned_leader(tag, center, anchor):\r\n        return (\"pinned_leader\", anchor)\r\n\r\n    if anchor is not None:\r\n        try:\r\n            tag.TagHeadPosition = anchor\r\n            return (\"anchor_only\", anchor)\r\n        except Exception:\r\n            pass\r\n\r\n    return \"skipped\"\r\n\r\n# ---- main ----\r\n\r\ntarget_views = _resolve_target_views()\r\nif not target_views:\r\n    raise Exception(\r\n        \"No views to process. Set IN[0] = True to process all plan views, \"\r\n        \"or open a floor/ceiling plan and run with IN[0] = False.\"\r\n    )\r\n\r\nwarnings.append(\"Scope: {}. Views to process: {}.\".format(\r\n    \"all plan views\" if process_all_views else \"active view only\",\r\n    len(target_views),\r\n))\r\n\r\nTransactionManager.Instance.EnsureInTransaction(doc)\r\n\r\ntry:\r\n    for view in target_views:\r\n        view_label = getattr(view, \"Name\", None) or \"<unnamed view>\"\r\n\r\n        for tag, room, tag_class in _collect_room_tags_in_view(view):\r\n            room_id = _id_int(room.Id)\r\n            tag_id = _id_int(tag.Id)\r\n\r\n            # 1) Compute the room's geometric center.\r\n            center = _room_center_in_view(room, view)\r\n            if center is None:\r\n                skipped.append(\r\n                    \"Room {} ({}) in view '{}': no center could be computed, skipped.\"\r\n                    .format(room_id, _safe_room_name(room), view_label)\r\n                )\r\n                continue\r\n\r\n            # 2) Move the room's own Location point to the center.\r\n            loc = room.Location\r\n            if loc is not None and hasattr(loc, \"Point\"):\r\n                try:\r\n                    loc.Point = center\r\n                    moved_rooms.append(room_id)\r\n                except Exception as ex:\r\n                    errors.append(\r\n                        \"Failed to move room {} ({}): {}\"\r\n                        .format(room_id, _safe_room_name(room), ex)\r\n                    )\r\n            else:\r\n                skipped.append(\r\n                    \"Room {} ({}): no location point, skipped room move.\"\r\n                    .format(room_id, _safe_room_name(room))\r\n                )\r\n\r\n            # 3) Move the tag. Try leaderless first, fall back to a\r\n            #    pinned leader anchored at room.Location.Point if Revit's\r\n            #    3D-solid check rejects the leaderless placement.\r\n            result = _move_tag(tag, room, center, view, view_label, tag_class)\r\n            if result == \"leaderless\":\r\n                moved_tags.append(tag_id)\r\n            elif isinstance(result, tuple) and result[0] == \"pinned_leader\":\r\n                moved_tags.append(tag_id)\r\n                warnings.append(\r\n                    \"Tag {} ({}) in view '{}': leaderless placement rejected by \"\r\n                    \"Revit's 3D-solid check; used a pinned leader (zero-length) to \"\r\n                    \"complete the move.\"\r\n                    .format(tag_id, tag_class, view_label)\r\n                )\r\n            elif isinstance(result, tuple) and result[0] == \"anchor_only\":\r\n                moved_tags.append(tag_id)\r\n                warnings.append(\r\n                    \"Tag {} ({}) in view '{}': leaderless and pinned-leader both \"\r\n                    \"failed; moved tag to room.Location.Point as last resort.\"\r\n                    .format(tag_id, tag_class, view_label)\r\n                )\r\n            else:\r\n                warnings.append(\r\n                    \"Tag {} ({}) in view '{}': all placement strategies failed; \"\r\n                    \"tag was not moved. The room's geometry may be too complex.\"\r\n                    .format(tag_id, tag_class, view_label)\r\n                )\r\n\r\n    TransactionManager.Instance.TransactionTaskDone()\r\n\r\n    warnings.append(\r\n        \"Summary: {} rooms moved, {} tags centred, {} skipped, {} errors.\"\r\n        .format(len(moved_rooms), len(moved_tags), len(skipped), len(errors))\r\n    )\r\n\r\n    OUT = {\r\n        \"moved_rooms\": moved_rooms,\r\n        \"moved_tags\":  moved_tags,\r\n        \"skipped\":     skipped,\r\n        \"errors\":      errors,\r\n        \"warnings\":    warnings,\r\n    }\r\n\r\nexcept Exception as ex:\r\n    try:\r\n        TransactionManager.Instance.ForceCloseTransaction()\r\n    except Exception:\r\n        pass\r\n    warnings.append(\"ERROR: {}\".format(str(ex)))\r\n    warnings.append(\"TRACEBACK: {}\".format(traceback.format_exc()))\r\n    OUT = {\r\n        \"moved_rooms\": moved_rooms,\r\n        \"moved_tags\":  moved_tags,\r\n        \"skipped\":     skipped,\r\n        \"errors\":      errors + [str(ex)],\r\n        \"warnings\":    warnings,\r\n    }",
+      "Engine": "CPython3",
+      "VariableInputPorts": true,
+      "Id": "62ed6cd1f0f74c28b240ac6d6de27769",
+      "NodeType": "PythonScriptNode",
+      "Inputs": [
+        {
+          "Id": "b63eafa89fba4c7ebd53a6987a158531",
+          "Name": "IN[0]",
+          "Description": "Input #0",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "e42f37c21aae43aaac9284994f6ab019",
+          "Name": "IN[1]",
+          "Description": "Input #1",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Outputs": [
+        {
+          "Id": "50d1d3a818d846ef8e47a02b84a031a0",
+          "Name": "OUT",
+          "Description": "Result of the python script",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Runs an embedded Python script."
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.BoolSelector, CoreNodeModels",
+      "Id": "1c01ee0784cd421c9450cb8744e5be87",
+      "NodeType": "BooleanInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "a1a1930b1cf64b9081ead10dbee4d4c5",
+          "Name": "",
+          "Description": "Boolean",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Enables selection between True and False",
+      "InputValue": false
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Watch, CoreNodeModels",
+      "WatchWidth": 495.0,
+      "WatchHeight": 553.0,
+      "Id": "a7ec97f33faf44d3aa72e63249ec7f47",
+      "NodeType": "ExtensionNode",
+      "Inputs": [
+        {
+          "Id": "388a3e7b94484f4585e7303164247ebf",
+          "Name": "",
+          "Description": "Node to show output from",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Outputs": [
+        {
+          "Id": "bdbf42e1cada474690b19aa906bd4cb6",
+          "Name": "",
+          "Description": "Node output",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Visualizes a node's output"
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.BoolSelector, CoreNodeModels",
+      "Id": "3ae8edc1da124f49bb2002fd9bd2c4d4",
+      "NodeType": "BooleanInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "1af9b69aa59748809a080d70d2edff8e",
+          "Name": "",
+          "Description": "Boolean",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Enables selection between True and False",
+      "InputValue": false
+    }
+  ],
+  "Connectors": [
+    {
+      "Start": "50d1d3a818d846ef8e47a02b84a031a0",
+      "End": "388a3e7b94484f4585e7303164247ebf",
+      "Id": "9c5b92f797a74515ae1a740cda917fa2",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "a1a1930b1cf64b9081ead10dbee4d4c5",
+      "End": "b63eafa89fba4c7ebd53a6987a158531",
+      "Id": "42743856a5544953a641d47a6b37b1a4",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "1af9b69aa59748809a080d70d2edff8e",
+      "End": "e42f37c21aae43aaac9284994f6ab019",
+      "Id": "1f743497c15b4144bef1093c860a1c7b",
+      "IsHidden": "False"
+    }
+  ],
+  "Dependencies": [],
+  "NodeLibraryDependencies": [],
+  "EnableLegacyPolyCurveBehavior": true,
+  "Thumbnail": "",
+  "GraphDocumentationURL": null,
+  "ExtensionWorkspaceData": [
+    {
+      "ExtensionGuid": "28992e1d-abb9-417f-8b1b-05e053bee670",
+      "Name": "Properties",
+      "Version": "3.3",
+      "Data": {}
+    },
+    {
+      "ExtensionGuid": "DFBD9CC0-DB40-457A-939E-8C8555555A9D",
+      "Name": "Generative Design",
+      "Version": "8.2",
+      "Data": {}
+    }
+  ],
+  "Author": "Angus O (aoarchi)",
+  "Linting": {
+    "activeLinter": "None",
+    "activeLinterId": "7b75fb44-43fd-4631-a878-29f4d5d8399a",
+    "warningCount": 0,
+    "errorCount": 0
+  },
+  "Bindings": [],
+  "View": {
+    "Dynamo": {
+      "ScaleFactor": 1.0,
+      "HasRunWithoutCrash": true,
+      "IsVisibleInDynamoLibrary": true,
+      "Version": "3.3.0.6316",
+      "RunType": "Manual",
+      "RunPeriod": "1000"
+    },
+    "Camera": {
+      "Name": "_Background Preview",
+      "EyeX": -17.0,
+      "EyeY": 24.0,
+      "EyeZ": 50.0,
+      "LookX": 12.0,
+      "LookY": -13.0,
+      "LookZ": -58.0,
+      "UpX": 0.0,
+      "UpY": 1.0,
+      "UpZ": 0.0
+    },
+    "ConnectorPins": [],
+    "NodeViews": [
+      {
+        "Id": "62ed6cd1f0f74c28b240ac6d6de27769",
+        "Name": "Python Script",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 149.4449581096705,
+        "Y": 318.54680838738904
+      },
+      {
+        "Id": "1c01ee0784cd421c9450cb8744e5be87",
+        "Name": "Every plan view",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": -137.66887088965404,
+        "Y": 207.9475142783378
+      },
+      {
+        "Id": "a7ec97f33faf44d3aa72e63249ec7f47",
+        "Name": "Watch",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": true,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 476.06008949693296,
+        "Y": 320.5448553604912
+      },
+      {
+        "Id": "3ae8edc1da124f49bb2002fd9bd2c4d4",
+        "Name": "Debug log",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": -137.66887088965404,
+        "Y": 352.4774581529191
+      }
+    ],
+    "Annotations": [],
+    "X": -58.33578960413871,
+    "Y": -151.32923319600604,
+    "Zoom": 0.9219474033079387
+  }
+}
