@@ -1,0 +1,321 @@
+{
+  "Uuid": "9ebb3cde-91c1-5ae8-95df-229104200704",
+  "IsCustomNode": false,
+  "Description": "Moves the plan on each sheet so it sits exactly where the reference sheet's plan sits: every grid and wall lands on the same point of every sheet, whatever each plan's crop region.",
+  "Name": "Align_Plans_Across_Sheets",
+  "ElementResolver": {
+    "ResolutionMap": {}
+  },
+  "Inputs": [
+    {
+      "Id": "03eda35dab17549381ec04916dfccce7",
+      "Name": "Reference sheet",
+      "Type": "selection",
+      "Type2": "dropdownSelection",
+      "Value": "",
+      "Description": "The sheet whose plan stays where it is. None picked: the sheet that is open.",
+      "SelectedIndex": -1
+    },
+    {
+      "Id": "87e42248000157ab86bbe718fed8f30f",
+      "Name": "Sheets to align",
+      "Type": "string",
+      "Type2": "string",
+      "Value": "",
+      "Description": "Sheet numbers, with * as a wildcard: 100-*, 101-02. Blank: every sheet in the reference sheet's series."
+    },
+    {
+      "Id": "49a647a829c05c8793248e1516462b76",
+      "Name": "Preview only",
+      "Type": "boolean",
+      "Type2": "boolean",
+      "Value": "false",
+      "Description": "On: report how far each plan would move and change nothing."
+    }
+  ],
+  "Outputs": [
+    {
+      "Id": "31b590f8cfe954f986d285ea613e9ae9",
+      "Name": "Result",
+      "Type": "unknown",
+      "InitialValue": "",
+      "Description": "Visualizes a node's output"
+    }
+  ],
+  "Nodes": [
+    {
+      "ConcreteType": "DSRevitNodesUI.Sheets, DSRevitNodesUI",
+      "SelectedIndex": -1,
+      "SelectedString": "",
+      "Id": "03eda35dab17549381ec04916dfccce7",
+      "NodeType": "ExtensionNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "0b784c345b45576482d78f2ac16ea7d4",
+          "Name": "Sheet",
+          "Description": "The selected Sheet",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "All sheets available in the current document."
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.StringInput, CoreNodeModels",
+      "Id": "87e42248000157ab86bbe718fed8f30f",
+      "NodeType": "StringInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "c0b775249797509293d8ce05a6187e45",
+          "Name": "",
+          "Description": "String",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Creates a string",
+      "InputValue": ""
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.BoolSelector, CoreNodeModels",
+      "Id": "49a647a829c05c8793248e1516462b76",
+      "NodeType": "BooleanInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "29324a5014325a46af44854a9441ed37",
+          "Name": "",
+          "Description": "Boolean",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Enables selection between True and False",
+      "InputValue": false
+    },
+    {
+      "ConcreteType": "PythonNodeModels.PythonNode, PythonNodeModels",
+      "Code": "\"\"\"\r\nAlign Plans Across Sheets  |  aoarchi  |  Revit 2025+ / Dynamo 3.3+ (CPython3, PythonNet3-ready)\r\n\r\nMoves the plan on each sheet so it sits exactly where the reference sheet's plan sits: every grid, wall and room lands\r\non the same point of every sheet. Positions come from Revit's own model-to-sheet transforms, so plans with different\r\ncrop regions, annotation or titles still line up.\r\n\r\nIN[0] Reference sheet (Sheets dropdown; none picked = the open sheet)   the sheet whose plan stays put\r\nIN[1] Sheets to align (text, blank = the same series)    sheet numbers, * as a wildcard: 100-*, 101-02\r\nIN[2] Preview only (bool, False)\r\n\r\nA viewport only ever moves, never scales or turns, so lining up one model point lines up every point of plans at the\r\nreference's scale and rotation. Plans at another scale, or turned differently, cannot line up and are skipped with the\r\nreason. A sheet's plan is its floor, ceiling, area or structural plan viewport; where a sheet holds several (a key plan\r\nas well), the largest is used and the result says so. Pinned viewports are skipped, never unpinned.\r\nOUT: the result as lines of text. One run is one Undo.\r\n\"\"\"\r\n# ---------------------------------------------------------------- aoarchi shared code (lib/head.py)\r\n# Inlined into every graph at build time. Revit 2025+ / Dynamo 3.3+ (CPython3); also valid under PythonNet3.\r\nimport clr\r\nimport os\r\nimport traceback\r\n\r\nclr.AddReference('RevitAPI')\r\nclr.AddReference('RevitAPIUI')\r\nclr.AddReference('RevitServices')\r\nfrom RevitServices.Persistence import DocumentManager\r\nfrom RevitServices.Transactions import TransactionManager\r\nfrom Autodesk.Revit.DB import Transaction, TransactionStatus\r\n\r\ndoc = DocumentManager.Instance.CurrentDBDocument\r\nuiapp = DocumentManager.Instance.CurrentUIApplication\r\nuidoc = uiapp.ActiveUIDocument if uiapp is not None else None\r\n\r\nMM_PER_FOOT = 304.8   # exact: Revit's internal unit is the foot\r\n\r\n\r\nclass InputError(Exception):\r\n    \"\"\"A problem with what the user typed; reported without a traceback.\"\"\"\r\n\r\n\r\ndef mm_to_ft(mm):\r\n    return float(mm) / MM_PER_FOOT\r\n\r\n\r\ndef ft_to_mm(ft):\r\n    return float(ft) * MM_PER_FOOT\r\n\r\n\r\ndef _in(i, default=None):\r\n    \"\"\"IN[i], or the default when the port is missing or empty.\"\"\"\r\n    try:\r\n        v = IN[i]\r\n    except (NameError, IndexError):\r\n        return default\r\n    return default if v is None else v\r\n\r\n\r\ndef as_bool(v, default=False):\r\n    if v is None:\r\n        return default\r\n    if isinstance(v, bool):\r\n        return v\r\n    s = str(v).strip().lower()\r\n    if s in ('true', 'yes', 'y', '1', 'on'):\r\n        return True\r\n    if s in ('false', 'no', 'n', '0', 'off'):\r\n        return False\r\n    return default\r\n\r\n\r\ndef as_text(v, default=''):\r\n    if v is None:\r\n        return default\r\n    s = str(v).strip()\r\n    return s if s else default\r\n\r\n\r\ndef parse_number(text):\r\n    \"\"\"'1,500', ' 1500 ', '1500.0' and 1500 all give 1500.0; '' gives None; anything else raises ValueError.\"\"\"\r\n    if text is None:\r\n        return None\r\n    if isinstance(text, (int, float)) and not isinstance(text, bool):\r\n        return float(text)\r\n    s = str(text).strip().replace(',', '').replace(' ', '')\r\n    if s == '':\r\n        return None\r\n    return float(s)\r\n\r\n\r\ndef as_number(v, name, default=None, minimum=None):\r\n    try:\r\n        n = parse_number(v)\r\n    except ValueError:\r\n        raise InputError(\"'{}' should be a number, not '{}'.\".format(name, v))\r\n    if n is None:\r\n        if default is None:\r\n            raise InputError(\"'{}' is empty.\".format(name))\r\n        n = float(default)\r\n    if minimum is not None and n < minimum:\r\n        raise InputError(\"'{}' should be at least {}.\".format(name, minimum))\r\n    return n\r\n\r\n\r\ndef as_int(v, name, default=None, minimum=None):\r\n    n = as_number(v, name, default, minimum)\r\n    if abs(n - round(n)) > 1e-9:\r\n        raise InputError(\"'{}' should be a whole number, not '{}'.\".format(name, v))\r\n    return int(round(n))\r\n\r\n\r\ndef split_list(text):\r\n    \"\"\"'A, B;C' -> ['A', 'B', 'C'] (commas or semicolons; blanks dropped).\"\"\"\r\n    out = []\r\n    for part in str(text or '').replace(';', ',').split(','):\r\n        part = part.strip()\r\n        if part:\r\n            out.append(part)\r\n    return out\r\n\r\n\r\ndef find_category(name):\r\n    \"\"\"A model category by the name Revit shows (Parking, Rooms...), with suggestions when it is misspelt.\"\"\"\r\n    import difflib\r\n    cats = [c for c in doc.Settings.Categories]\r\n    for c in cats:\r\n        if c.Name.lower() == str(name).strip().lower():\r\n            return c\r\n    close = difflib.get_close_matches(str(name), [c.Name for c in cats], n=3, cutoff=0.5)\r\n    raise InputError(\"There is no category named '{}'{}.\".format(\r\n        name, ' (did you mean {}?)'.format(' or '.join(\"'{}'\".format(c) for c in close)) if close else ''))\r\n\r\n\r\ndef unwrap(v):\r\n    \"\"\"What an input node passed in, as Revit API objects: Dynamo's element wrappers (from a Family Types, Levels,\r\n    Sheets or Views dropdown) become the Revit element, lists item by item; anything else is unchanged.\"\"\"\r\n    if v is None:\r\n        return None\r\n    if isinstance(v, (list, tuple)):\r\n        return [unwrap(x) for x in v]\r\n    try:\r\n        return UnwrapElement(v)   # Dynamo for Revit puts this in every Python node's globals\r\n    except Exception:\r\n        pass\r\n    inner = getattr(v, 'InternalElement', None)\r\n    return inner if inner is not None else v\r\n\r\n\r\ndef picked(v):\r\n    \"\"\"A dropdown's pick as a Revit element; None when nothing is picked (a dropdown whose saved name is not in this\r\n    project) or the text is blank.\"\"\"\r\n    v = unwrap(v)\r\n    if isinstance(v, (list, tuple)):\r\n        v = v[0] if v else None\r\n    if isinstance(v, str) and not v.strip():\r\n        return None\r\n    return v\r\n\r\n\r\ndef category_of(v):\r\n    \"\"\"The category picked in a Categories dropdown (Dynamo passes its own Category, carrying the id) or typed by\r\n    name, as Revit's Category; None when nothing is picked.\"\"\"\r\n    v = picked(v)\r\n    if v is None:\r\n        return None\r\n    if isinstance(v, str):\r\n        return find_category(v)\r\n    cid = getattr(v, 'Id', None)\r\n    if hasattr(cid, 'Value') or hasattr(cid, 'IntegerValue'):\r\n        return v   # already Revit's Category\r\n    try:\r\n        want = int(cid)\r\n    except Exception:\r\n        return find_category(str(getattr(v, 'Name', v)))\r\n    for c in doc.Settings.Categories:\r\n        if id_value(c.Id) == want:\r\n            return c\r\n    raise InputError(\"'{}' is not a category of elements this graph can use: pick a main category, such as Parking \"\r\n                     \"or Rooms.\".format(getattr(v, 'Name', want)))\r\n\r\n\r\ndef choice_of(v, allowed, default):\r\n    \"\"\"A Custom Selection's value (or the same word typed), one of allowed.\"\"\"\r\n    s = as_text(v, default).lower()\r\n    if s not in allowed:\r\n        raise InputError(\"'{}' is not one of the choices ({}).\".format(v, ', '.join(allowed)))\r\n    return s\r\n\r\n\r\ndef id_value(eid):\r\n    \"\"\"An ElementId as a Python int (ElementId.Value since Revit 2024; the older property only as a fallback).\"\"\"\r\n    try:\r\n        return int(eid.Value)\r\n    except AttributeError:\r\n        return int(getattr(eid, 'IntegerValue'))\r\n\r\n\r\ndef elem_name(e):\r\n    \"\"\"An element's name. Some element types hide Name from Python, so fall back to the property itself and then to\r\n    the type-name parameter.\"\"\"\r\n    n = None\r\n    try:\r\n        n = e.Name\r\n    except Exception:\r\n        n = None\r\n    if n is None:\r\n        try:\r\n            from Autodesk.Revit.DB import Element as _Element\r\n            n = getattr(_Element, 'Name').__get__(e)\r\n        except Exception:\r\n            n = None\r\n    if n is None:\r\n        try:\r\n            from Autodesk.Revit.DB import BuiltInParameter as _BIP\r\n            n = e.get_Parameter(_BIP.SYMBOL_NAME_PARAM).AsString()\r\n        except Exception:\r\n            n = None\r\n    return '' if n is None else str(n)\r\n\r\n\r\ndef describe(e):\r\n    \"\"\"'Doors 123456 \"M_Single-Flush 0915 x 2134mm\"' style label for reports.\"\"\"\r\n    try:\r\n        cat = e.Category.Name if e.Category is not None else 'Element'\r\n    except Exception:\r\n        cat = 'Element'\r\n    name = elem_name(e)\r\n    return '{} {}{}'.format(cat, id_value(e.Id), ' \"{}\"'.format(name) if name else '')\r\n\r\n\r\ndef is_grouped(e):\r\n    try:\r\n        return e.GroupId is not None and id_value(e.GroupId) != -1\r\n    except Exception:\r\n        return False\r\n\r\n\r\ndef is_pinned(e):\r\n    try:\r\n        return bool(e.Pinned)\r\n    except Exception:\r\n        return False\r\n\r\n\r\ndef not_editable_reason(e):\r\n    \"\"\"Why an element cannot be edited now ('' when it can). In a workshared model, editing an element someone else\r\n    has borrowed, or one changed in central since the last sync, fails the whole transaction, so check first.\"\"\"\r\n    try:\r\n        d = e.Document\r\n        if not d.IsWorkshared:\r\n            return ''\r\n        from Autodesk.Revit.DB import WorksharingUtils, CheckoutStatus, ModelUpdatesStatus\r\n        if WorksharingUtils.GetCheckoutStatus(d, e.Id) == CheckoutStatus.OwnedByOtherUser:\r\n            try:\r\n                owner = WorksharingUtils.GetWorksharingTooltipInfo(d, e.Id).Owner\r\n            except Exception:\r\n                owner = 'another user'\r\n            return 'borrowed by {}'.format(owner)\r\n        if WorksharingUtils.GetModelUpdatesStatus(d, e.Id) in (ModelUpdatesStatus.UpdatedInCentral,\r\n                                                              ModelUpdatesStatus.DeletedInCentral):\r\n            return 'changed in the central model since your last sync (synchronise first)'\r\n    except Exception:\r\n        return ''\r\n    return ''\r\n\r\n\r\ndef param_of(e, key):\r\n    \"\"\"The parameter for a BuiltInParameter or a parameter name (instance first, then type).\"\"\"\r\n    if e is None:\r\n        return None\r\n    if isinstance(key, str):\r\n        p = e.LookupParameter(key)\r\n        if p is None:\r\n            try:\r\n                t = e.Document.GetElement(e.GetTypeId())\r\n                p = t.LookupParameter(key) if t is not None else None\r\n            except Exception:\r\n                p = None\r\n        return p\r\n    return e.get_Parameter(key)\r\n\r\n\r\ndef param_text(e, key):\r\n    \"\"\"A parameter's value as text ('' when missing or empty).\"\"\"\r\n    p = param_of(e, key)\r\n    if p is None or not p.HasValue:\r\n        return ''\r\n    try:\r\n        s = p.AsString()\r\n    except Exception:\r\n        s = None\r\n    if s is None:\r\n        try:\r\n            s = p.AsValueString()\r\n        except Exception:\r\n            s = None\r\n    return '' if s is None else str(s)\r\n\r\n\r\ndef set_text_param(e, key, value):\r\n    \"\"\"Sets a text parameter; raises a readable Exception when it cannot.\"\"\"\r\n    p = param_of(e, key)\r\n    if p is None:\r\n        raise Exception(\"has no parameter '{}'\".format(key))\r\n    if p.IsReadOnly:\r\n        raise Exception(\"its '{}' parameter is read-only\".format(p.Definition.Name))\r\n    if not p.Set(str(value)):\r\n        raise Exception(\"Revit refused the value '{}'\".format(value))\r\n\r\n\r\ndef desktop_folder():\r\n    try:\r\n        from System import Environment\r\n        p = Environment.GetFolderPath(Environment.SpecialFolder.Desktop)\r\n        if p and os.path.isdir(p):\r\n            return str(p)\r\n    except Exception:\r\n        pass\r\n    home = os.path.expanduser('~')\r\n    p = os.path.join(home, 'Desktop')\r\n    return p if os.path.isdir(p) else home\r\n\r\n\r\ndef documents_folder():\r\n    try:\r\n        from System import Environment\r\n        p = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)\r\n        if p and os.path.isdir(p):\r\n            return str(p)\r\n    except Exception:\r\n        pass\r\n    return desktop_folder()\r\n\r\n\r\ndef resolve_input_path(path):\r\n    \"\"\"Paths may be relative to the graph's folder (Dynamo's File Path node resolves those itself).\"\"\"\r\n    p = os.path.expandvars(os.path.expanduser(str(path or '').strip().strip('\"')))\r\n    return os.path.normpath(p) if p else ''\r\n\r\n\r\nclass Report(object):\r\n    \"\"\"The Watch node's result: a one-line summary, then sections of detail.\"\"\"\r\n    LIMIT = 300\r\n\r\n    def __init__(self):\r\n        self.sections = []\r\n        self.summary = ''\r\n\r\n    def section(self, title, lines):\r\n        lines = [str(x) for x in lines]\r\n        if lines:\r\n            self.sections.append((title, lines))\r\n\r\n    def lines(self):\r\n        out = [self.summary]\r\n        for title, lines in self.sections:\r\n            out.append('')\r\n            out.append('{} ({}):'.format(title, len(lines)))\r\n            shown = lines[:self.LIMIT]\r\n            out.extend('  ' + x for x in shown)\r\n            if len(lines) > len(shown):\r\n                out.append('  ... and {} more'.format(len(lines) - len(shown)))\r\n        return out\r\n\r\n\r\nclass RunTransaction(object):\r\n    \"\"\"The whole run as one named transaction, so one Undo reverses it. Rolls back on any error, and always when\r\n    commit is False: a Preview can then do the real work, report exactly what happened, and leave nothing behind.\"\"\"\r\n\r\n    def __init__(self, document, name, commit=True):\r\n        self.doc = document\r\n        self.name = name\r\n        self.commit = commit\r\n        self.t = None\r\n\r\n    def __enter__(self):\r\n        TransactionManager.Instance.ForceCloseTransaction()\r\n        self.t = Transaction(self.doc, self.name)\r\n        self.t.Start()\r\n        return self\r\n\r\n    def __exit__(self, exc_type, exc, tb):\r\n        if exc_type is None and self.commit:\r\n            status = self.t.Commit()\r\n            if status != TransactionStatus.Committed:\r\n                raise Exception('Revit did not commit the changes ({}).'.format(status))\r\n        elif self.t.HasStarted() and not self.t.HasEnded():\r\n            self.t.RollBack()\r\n        return False\r\n\r\n\r\ndef run_graph(body):\r\n    \"\"\"Runs body(report) and returns the Watch lines; input problems and errors become readable lines too.\"\"\"\r\n    report = Report()\r\n    try:\r\n        body(report)\r\n    except InputError as ex:\r\n        report.summary = 'Nothing changed: ' + str(ex)\r\n    except Exception as ex:\r\n        try:\r\n            TransactionManager.Instance.ForceCloseTransaction()\r\n        except Exception:\r\n            pass\r\n        report.summary = 'Nothing changed: the run stopped with an error: {}'.format(ex)\r\n        report.section('Details for a bug report', traceback.format_exc().splitlines())\r\n    return report.lines()\r\n# ---------------------------------------------------------------- end of shared code\r\nimport difflib\r\nimport fnmatch\r\nimport math\r\nfrom Autodesk.Revit.DB import FilteredElementCollector, ViewSheet, XYZ\r\n\r\nTRANSACTION = 'aoarchi: Align Plans Across Sheets'\r\nPLAN_TYPES = ('FloorPlan', 'CeilingPlan', 'AreaPlan', 'EngineeringPlan')\r\nTOLERANCE_MM = 0.05   # on the sheet\r\nANCHOR = XYZ(0, 0, 0)   # any model point would do: same scale and rotation make every point line up\r\n\r\n\r\nclass Skip(Exception):\r\n    \"\"\"A sheet this run cannot align; the message says why.\"\"\"\r\n\r\n\r\ndef default_pattern(number):\r\n    \"\"\"The reference sheet's series: 100-01 gives 100-*.\"\"\"\r\n    n = str(number).strip()\r\n    return n.split('-')[0] + '-*' if '-' in n else n[:3] + '*'\r\n\r\n\r\ndef matches(number, patterns):\r\n    n = str(number).strip().upper()\r\n    return any(fnmatch.fnmatchcase(n, p.strip().upper()) for p in patterns)\r\n\r\n\r\ndef describe_move(dx_mm, dy_mm):\r\n    parts = []\r\n    if abs(dx_mm) >= 0.05:\r\n        parts.append('{:.1f} mm {}'.format(abs(dx_mm), 'right' if dx_mm > 0 else 'left'))\r\n    if abs(dy_mm) >= 0.05:\r\n        parts.append('{:.1f} mm {}'.format(abs(dy_mm), 'up' if dy_mm > 0 else 'down'))\r\n    return ' and '.join(parts) or 'under 0.1 mm'\r\n\r\n\r\ndef suggest(word, options):\r\n    close = difflib.get_close_matches(word, sorted(set(options)), n=3, cutoff=0.4)\r\n    return ' (did you mean {}?)'.format(' or '.join(\"'{}'\".format(c) for c in close)) if close else ''\r\n\r\n\r\ndef plan_on(sheet):\r\n    \"\"\"(viewport, view, note) for the sheet's plan: the largest plan viewport when there are several.\"\"\"\r\n    found = []\r\n    for vid in sheet.GetAllViewports():\r\n        vp = doc.GetElement(vid)\r\n        view = doc.GetElement(vp.ViewId) if vp is not None else None\r\n        if view is None or str(view.ViewType) not in PLAN_TYPES:\r\n            continue\r\n        o = vp.GetBoxOutline()\r\n        area = abs((o.MaximumPoint.X - o.MinimumPoint.X) * (o.MaximumPoint.Y - o.MinimumPoint.Y))\r\n        found.append((-area, id_value(vp.Id), vp, view))\r\n    if not found:\r\n        raise Skip('no plan on it')\r\n    found.sort(key=lambda f: (f[0], f[1]))\r\n    note = '' if len(found) == 1 else '{} plans on it; used the largest, {}'.format(len(found), elem_name(found[0][3]))\r\n    return found[0][2], found[0][3], note\r\n\r\n\r\ndef model_to_sheet(vp, view):\r\n    \"\"\"Revit's transform from model space to this viewport's sheet (Revit 2022+).\"\"\"\r\n    if not view.HasViewTransforms():\r\n        raise Skip('Revit gives no model-to-sheet transform for {}'.format(elem_name(view)))\r\n    tws = list(view.GetModelToProjectionTransforms())\r\n    if len(tws) != 1:\r\n        raise Skip('{} has a split crop region'.format(elem_name(view)))\r\n    return vp.GetProjectionToSheetTransform().Multiply(tws[0].GetModelToProjectionTransform())\r\n\r\n\r\ndef turn_of(t):\r\n    \"\"\"How far (degrees) a model-to-sheet transform turns the plan.\"\"\"\r\n    v = t.OfVector(XYZ(1, 0, 0))\r\n    return math.degrees(math.atan2(v.Y, v.X))\r\n\r\n\r\ndef find_reference(pick, sheets):\r\n    \"\"\"The sheet picked in the dropdown (or a sheet number typed), else the open sheet.\"\"\"\r\n    if pick is not None and not isinstance(pick, str):\r\n        if isinstance(pick, ViewSheet):\r\n            return pick\r\n        raise InputError(\"'Reference sheet' needs a sheet, not {}.\".format(describe(pick)))\r\n    text = as_text(pick)\r\n    if text:\r\n        for s in sheets:\r\n            if str(s.SheetNumber).strip().upper() == text.strip().upper():\r\n                return s\r\n        raise InputError(\"There is no sheet numbered '{}'{}.\".format(\r\n            text, suggest(text, [str(s.SheetNumber) for s in sheets])))\r\n    av = doc.ActiveView\r\n    av_id = id_value(av.Id) if av is not None else None\r\n    for s in sheets:\r\n        if id_value(s.Id) == av_id:\r\n            return s\r\n    raise InputError('Pick the reference sheet, or open it and run again.')\r\n\r\n\r\ndef main(report):\r\n    ref_pick = picked(_in(0))\r\n    patterns = split_list(as_text(_in(1)))\r\n    preview = as_bool(_in(2), False)\r\n\r\n    sheets = [s for s in FilteredElementCollector(doc).OfClass(ViewSheet).ToElements() if not s.IsPlaceholder]\r\n    ref = find_reference(ref_pick, sheets)\r\n    try:\r\n        ref_vp, ref_view, ref_note = plan_on(ref)\r\n        ref_t = model_to_sheet(ref_vp, ref_view)\r\n    except Skip as ex:\r\n        raise InputError('The reference sheet {} cannot be used: {}.'.format(ref.SheetNumber, ex))\r\n    goal = ref_t.OfPoint(ANCHOR)\r\n    ref_turn = turn_of(ref_t)\r\n    patterns = patterns or [default_pattern(ref.SheetNumber)]\r\n    chosen = sorted([s for s in sheets if id_value(s.Id) != id_value(ref.Id) and matches(s.SheetNumber, patterns)],\r\n                    key=lambda s: str(s.SheetNumber))\r\n    if not chosen:\r\n        raise InputError('No other sheet numbers match {}.'.format(', '.join(patterns)))\r\n\r\n    moves, aligned, skipped, notes = [], [], [], []\r\n    if ref_note:\r\n        notes.append('{} (the reference): {}'.format(ref.SheetNumber, ref_note))\r\n    for s in chosen:\r\n        label = '{} {}'.format(s.SheetNumber, elem_name(s))\r\n        try:\r\n            vp, view, note = plan_on(s)\r\n            t = model_to_sheet(vp, view)\r\n        except Skip as ex:\r\n            skipped.append('{}: {}'.format(label, ex))\r\n            continue\r\n        if note:\r\n            notes.append('{}: {}'.format(s.SheetNumber, note))\r\n        if view.Scale != ref_view.Scale:\r\n            skipped.append('{}: its plan is 1:{} and the reference 1:{}, so it cannot line up'.format(\r\n                label, view.Scale, ref_view.Scale))\r\n            continue\r\n        turn = (turn_of(t) - ref_turn + 180.0) % 360.0 - 180.0\r\n        if abs(turn) > 0.01:\r\n            skipped.append('{}: its plan is turned {:.2f} degrees from the reference, so it cannot line up'.format(\r\n                label, turn))\r\n            continue\r\n        here = t.OfPoint(ANCHOR)\r\n        dx, dy = goal.X - here.X, goal.Y - here.Y\r\n        if math.hypot(dx, dy) * MM_PER_FOOT <= TOLERANCE_MM:\r\n            aligned.append(label)\r\n            continue\r\n        if is_pinned(vp):\r\n            skipped.append('{}: its plan viewport is pinned (unpin it to align it)'.format(label))\r\n            continue\r\n        why = not_editable_reason(vp)\r\n        if why:\r\n            skipped.append('{}: {}'.format(label, why))\r\n            continue\r\n        moves.append((label, vp, view, dx, dy))\r\n\r\n    moved, failed, check = [], [], []\r\n    if preview:\r\n        moved = moves\r\n    elif moves:\r\n        with RunTransaction(doc, TRANSACTION):\r\n            for m in moves:\r\n                label, vp = m[0], m[1]\r\n                try:\r\n                    vp.SetBoxCenter(vp.GetBoxCenter().Add(XYZ(m[3], m[4], 0)))\r\n                    moved.append(m)\r\n                except Exception as ex:\r\n                    failed.append('{}: Revit would not move it ({})'.format(label, ex))\r\n            doc.Regenerate()\r\n            for label, vp, view, dx, dy in moved:\r\n                here = model_to_sheet(vp, view).OfPoint(ANCHOR)\r\n                off = math.hypot(goal.X - here.X, goal.Y - here.Y) * MM_PER_FOOT\r\n                if off > TOLERANCE_MM:\r\n                    check.append('{}: moved, but still {:.2f} mm out'.format(label, off))\r\n\r\n    lines = ['{}: {}  ({})'.format(label, describe_move(dx * MM_PER_FOOT, dy * MM_PER_FOOT), elem_name(view))\r\n             for label, vp, view, dx, dy in moved]\r\n    report.summary = '{}Plans: {} {}, {} already aligned, {} skipped, lined up with sheet {}.{}'.format(\r\n        'PREVIEW, nothing changed. ' if preview else '', len(lines), 'would move' if preview else 'moved',\r\n        len(aligned), len(skipped) + len(failed), ref.SheetNumber,\r\n        ' {} to check.'.format(len(check)) if check else '')\r\n    report.section('Would move' if preview else 'Moved', lines)\r\n    report.section('Check these', check)\r\n    report.section('Already aligned', aligned)\r\n    report.section('Skipped', skipped + failed)\r\n    report.section('Notes', notes)\r\n\r\n\r\n# ---- run ----\r\nOUT = run_graph(main)\r\n",
+      "Engine": "CPython3",
+      "VariableInputPorts": true,
+      "Id": "cd080dd3c56152b19a9eabc03d6aa45a",
+      "NodeType": "PythonScriptNode",
+      "Inputs": [
+        {
+          "Id": "80ed37cd5bfb5369a4bee01d36788034",
+          "Name": "IN[0]",
+          "Description": "Input #0",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "e15d8b02f88451469a61bdf3e330386b",
+          "Name": "IN[1]",
+          "Description": "Input #1",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "78e0df4279d1578a8a56a3d5bdc19f5d",
+          "Name": "IN[2]",
+          "Description": "Input #2",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Outputs": [
+        {
+          "Id": "434bedfdc66a59e781f2d1a2fdfd41cf",
+          "Name": "OUT",
+          "Description": "Result of the python script",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Runs an embedded Python script."
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Watch, CoreNodeModels",
+      "WatchWidth": 720.0,
+      "WatchHeight": 520.0,
+      "Id": "31b590f8cfe954f986d285ea613e9ae9",
+      "NodeType": "ExtensionNode",
+      "Inputs": [
+        {
+          "Id": "9f347276625c58e9a6a394738dc8ddda",
+          "Name": "",
+          "Description": "Node to show output from",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Outputs": [
+        {
+          "Id": "f5a4cf75204e589186920754a7ff5fa3",
+          "Name": "",
+          "Description": "Node output",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Visualizes a node's output"
+    }
+  ],
+  "Connectors": [
+    {
+      "Start": "0b784c345b45576482d78f2ac16ea7d4",
+      "End": "80ed37cd5bfb5369a4bee01d36788034",
+      "Id": "5134cbf4e15554748d3709a788645419",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "c0b775249797509293d8ce05a6187e45",
+      "End": "e15d8b02f88451469a61bdf3e330386b",
+      "Id": "a6273f6e23485857bb5e44f0e14ebd21",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "29324a5014325a46af44854a9441ed37",
+      "End": "78e0df4279d1578a8a56a3d5bdc19f5d",
+      "Id": "aeb8daf063cb5e6ab8b2592c04157fc1",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "434bedfdc66a59e781f2d1a2fdfd41cf",
+      "End": "9f347276625c58e9a6a394738dc8ddda",
+      "Id": "08c5a83402575dce81596c06fa890def",
+      "IsHidden": "False"
+    }
+  ],
+  "Dependencies": [],
+  "NodeLibraryDependencies": [],
+  "EnableLegacyPolyCurveBehavior": true,
+  "Thumbnail": "",
+  "GraphDocumentationURL": null,
+  "ExtensionWorkspaceData": [
+    {
+      "ExtensionGuid": "28992e1d-abb9-417f-8b1b-05e053bee670",
+      "Name": "Properties",
+      "Version": "3.3",
+      "Data": {}
+    },
+    {
+      "ExtensionGuid": "DFBD9CC0-DB40-457A-939E-8C8555555A9D",
+      "Name": "Generative Design",
+      "Version": "8.2",
+      "Data": {}
+    }
+  ],
+  "Author": "Angus O (aoarchi)",
+  "Linting": {
+    "activeLinter": "None",
+    "activeLinterId": "7b75fb44-43fd-4631-a878-29f4d5d8399a",
+    "warningCount": 0,
+    "errorCount": 0
+  },
+  "Bindings": [],
+  "View": {
+    "Dynamo": {
+      "ScaleFactor": 1.0,
+      "HasRunWithoutCrash": true,
+      "IsVisibleInDynamoLibrary": true,
+      "Version": "3.3.0.6316",
+      "RunType": "Manual",
+      "RunPeriod": "1000"
+    },
+    "Camera": {
+      "Name": "_Background Preview",
+      "EyeX": -17.0,
+      "EyeY": 24.0,
+      "EyeZ": 50.0,
+      "LookX": 12.0,
+      "LookY": -13.0,
+      "LookZ": -58.0,
+      "UpX": 0.0,
+      "UpY": 1.0,
+      "UpZ": 0.0
+    },
+    "ConnectorPins": [],
+    "NodeViews": [
+      {
+        "Id": "03eda35dab17549381ec04916dfccce7",
+        "Name": "Reference sheet",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 0.0
+      },
+      {
+        "Id": "87e42248000157ab86bbe718fed8f30f",
+        "Name": "Sheets to align",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 130.0
+      },
+      {
+        "Id": "49a647a829c05c8793248e1516462b76",
+        "Name": "Preview only",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 260.0
+      },
+      {
+        "Id": "cd080dd3c56152b19a9eabc03d6aa45a",
+        "Name": "Align Plans Across Sheets",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 520.0,
+        "Y": 130.0
+      },
+      {
+        "Id": "31b590f8cfe954f986d285ea613e9ae9",
+        "Name": "Result",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": true,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 900.0,
+        "Y": 130.0
+      }
+    ],
+    "Annotations": [],
+    "X": 60.0,
+    "Y": 120.0,
+    "Zoom": 0.75
+  }
+}

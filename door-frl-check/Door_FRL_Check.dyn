@@ -1,0 +1,526 @@
+{
+  "Uuid": "07a62b81-ac32-504e-af63-45962d8e7d62",
+  "IsCustomNode": false,
+  "Description": "Finds doors in fire-rated walls whose own FRL is missing or below what the wall needs, lists them with the wall and the rule, selects them in Revit and saves a report. Changes nothing in the model.",
+  "Name": "Door_FRL_Check",
+  "ElementResolver": {
+    "ResolutionMap": {}
+  },
+  "Inputs": [
+    {
+      "Id": "68e87d9e65e75b1285820d8f95019c66",
+      "Name": "Doors to check",
+      "Type": "selection",
+      "Type2": "dropdownSelection",
+      "Value": "Every door in the model",
+      "Description": "Every door in the model, or only those shown in the view that is open.",
+      "SelectedIndex": 0
+    },
+    {
+      "Id": "73deec76e59c5585adbe6e78e98ec992",
+      "Name": "Required door FRL",
+      "Type": "selection",
+      "Type2": "dropdownSelection",
+      "Value": "From the rules workbook",
+      "Description": "From the rules workbook: each wall FRL needs the door FRL on its row. Any FRL at all: a door in a rated wall needs some FRL.",
+      "SelectedIndex": 0
+    },
+    {
+      "Id": "620058033ff75c22aa0bde123c1321ec",
+      "Name": "Rules workbook",
+      "Type": "string",
+      "Type2": "string",
+      "Value": ".\\door-frl-rules.xlsx",
+      "Description": "An .xlsx file: wall FRL, door FRL needed, note. Used when Required door FRL is From the rules workbook."
+    },
+    {
+      "Id": "e1ff5d9cf34d547db590db122d665c99",
+      "Name": "FRL parameter",
+      "Type": "string",
+      "Type2": "string",
+      "Value": "",
+      "Description": "Blank: Fire_Rating_FRL (the BEP's shared parameter), then Revit's own Fire Rating. Or the name of another text parameter holding FRLs."
+    },
+    {
+      "Id": "b3c9da566b9554148a25dd92dca9ca28",
+      "Name": "Select the doors to fix",
+      "Type": "boolean",
+      "Type2": "boolean",
+      "Value": "true",
+      "Description": "On: selects the doors that fail in Revit, ready to isolate or tag."
+    },
+    {
+      "Id": "d06a2a130c83530484bc3e5789cde072",
+      "Name": "Save the report to",
+      "Type": "selection",
+      "Type2": "dropdownSelection",
+      "Value": "Desktop",
+      "Description": "Where the report workbook (every door in a rated wall, with its result) goes.",
+      "SelectedIndex": 0
+    }
+  ],
+  "Outputs": [
+    {
+      "Id": "8d3780e65e0f5d70a9ce9fd4b47b4c69",
+      "Name": "Result",
+      "Type": "unknown",
+      "InitialValue": "",
+      "Description": "Visualizes a node's output"
+    }
+  ],
+  "Nodes": [
+    {
+      "ConcreteType": "CoreNodeModels.Input.CustomSelection, CoreNodeModels",
+      "IsVisibleDropDownTextBlock": true,
+      "SerializedItems": [
+        {
+          "Name": "Every door in the model",
+          "Item": "model"
+        },
+        {
+          "Name": "Doors in the active view",
+          "Item": "view"
+        }
+      ],
+      "SelectedIndex": 0,
+      "SelectedString": "Every door in the model",
+      "Id": "68e87d9e65e75b1285820d8f95019c66",
+      "NodeType": "ExtensionNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "e35794396fe8579eb8d0e84d318e6543",
+          "Name": "Value",
+          "Description": "The selected Value",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "A dropdown menu with customizable values."
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.CustomSelection, CoreNodeModels",
+      "IsVisibleDropDownTextBlock": true,
+      "SerializedItems": [
+        {
+          "Name": "From the rules workbook",
+          "Item": "rules"
+        },
+        {
+          "Name": "Any FRL at all",
+          "Item": "any"
+        }
+      ],
+      "SelectedIndex": 0,
+      "SelectedString": "From the rules workbook",
+      "Id": "73deec76e59c5585adbe6e78e98ec992",
+      "NodeType": "ExtensionNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "c73176c6159d5a0aa89eebdfcf57bc7e",
+          "Name": "Value",
+          "Description": "The selected Value",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "A dropdown menu with customizable values."
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.Filename, CoreNodeModels",
+      "Id": "620058033ff75c22aa0bde123c1321ec",
+      "NodeType": "ExtensionNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "e77059361b565d4b9099bab079fff52a",
+          "Name": "",
+          "Description": "File Path",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Allows you to select a file on the system and returns its file path",
+      "HintPath": "",
+      "InputValue": ".\\door-frl-rules.xlsx"
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.StringInput, CoreNodeModels",
+      "Id": "e1ff5d9cf34d547db590db122d665c99",
+      "NodeType": "StringInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "e81a7a6df7d953b0b5de4c758f07a91f",
+          "Name": "",
+          "Description": "String",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Creates a string",
+      "InputValue": ""
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.BoolSelector, CoreNodeModels",
+      "Id": "b3c9da566b9554148a25dd92dca9ca28",
+      "NodeType": "BooleanInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "c6b82a15c3715c369f7c42f040816cec",
+          "Name": "",
+          "Description": "Boolean",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Enables selection between True and False",
+      "InputValue": true
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.CustomSelection, CoreNodeModels",
+      "IsVisibleDropDownTextBlock": true,
+      "SerializedItems": [
+        {
+          "Name": "Desktop",
+          "Item": "desktop"
+        },
+        {
+          "Name": "Documents",
+          "Item": "documents"
+        },
+        {
+          "Name": "The model's folder",
+          "Item": "model"
+        },
+        {
+          "Name": "Don't save a report",
+          "Item": "none"
+        }
+      ],
+      "SelectedIndex": 0,
+      "SelectedString": "Desktop",
+      "Id": "d06a2a130c83530484bc3e5789cde072",
+      "NodeType": "ExtensionNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "31deb11c443f5dcb9ac33dfc812dbcdd",
+          "Name": "Value",
+          "Description": "The selected Value",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "A dropdown menu with customizable values."
+    },
+    {
+      "ConcreteType": "PythonNodeModels.PythonNode, PythonNodeModels",
+      "Code": "\"\"\"\r\nDoor FRL Check  |  aoarchi  |  Revit 2025+ / Dynamo 3.3+ (CPython3, PythonNet3-ready)\r\n\r\nFinds doors in fire-rated walls whose own fire resistance level is missing or lower than the wall needs: an apartment\r\nentry door off a rated corridor with no FRL, or a -/60/- door where the rules ask for -/60/30. Reports only: it lists\r\nthem, selects them in Revit and saves a report workbook; nothing in the model changes.\r\n\r\nFRLs are read as structural adequacy / integrity / insulation in minutes (-/60/30, 60/60/60, 120/120/120; '-' for\r\nnone), from the parameter named in IN[3] or, by default, Fire_Rating_FRL (the BEP's shared parameter) and then\r\nRevit's own Fire Rating; each on the element first, then its type.\r\n\r\nIN[0] Doors to check (dropdown: every door in the model, doors in the active view)\r\nIN[1] Required door FRL (dropdown: from the rules workbook, any FRL at all)\r\nIN[2] Rules workbook (file)   sheet 'Rules' (or the first): a header row, then wall FRL | door FRL needed | note\r\nIN[3] FRL parameter (text, blank = Fire_Rating_FRL, then Fire Rating)\r\nIN[4] Select the doors to fix (bool, True)\r\nIN[5] Save the report to (dropdown: Desktop, Documents, The model's folder, Don't save a report)\r\n\r\nA door passes when every part of its FRL is at least the part required. A wall FRL with no row in the workbook needs a\r\ndoor with any FRL, and is listed so a row can be added. Demolished doors and doors not hosted by a wall are left out.\r\nOUT: the result as lines of text.\r\n\"\"\"\r\n# ---------------------------------------------------------------- aoarchi shared code (lib/head.py)\r\n# Inlined into every graph at build time. Revit 2025+ / Dynamo 3.3+ (CPython3); also valid under PythonNet3.\r\nimport clr\r\nimport os\r\nimport traceback\r\n\r\nclr.AddReference('RevitAPI')\r\nclr.AddReference('RevitAPIUI')\r\nclr.AddReference('RevitServices')\r\nfrom RevitServices.Persistence import DocumentManager\r\nfrom RevitServices.Transactions import TransactionManager\r\nfrom Autodesk.Revit.DB import Transaction, TransactionStatus\r\n\r\ndoc = DocumentManager.Instance.CurrentDBDocument\r\nuiapp = DocumentManager.Instance.CurrentUIApplication\r\nuidoc = uiapp.ActiveUIDocument if uiapp is not None else None\r\n\r\nMM_PER_FOOT = 304.8   # exact: Revit's internal unit is the foot\r\n\r\n\r\nclass InputError(Exception):\r\n    \"\"\"A problem with what the user typed; reported without a traceback.\"\"\"\r\n\r\n\r\ndef mm_to_ft(mm):\r\n    return float(mm) / MM_PER_FOOT\r\n\r\n\r\ndef ft_to_mm(ft):\r\n    return float(ft) * MM_PER_FOOT\r\n\r\n\r\ndef _in(i, default=None):\r\n    \"\"\"IN[i], or the default when the port is missing or empty.\"\"\"\r\n    try:\r\n        v = IN[i]\r\n    except (NameError, IndexError):\r\n        return default\r\n    return default if v is None else v\r\n\r\n\r\ndef as_bool(v, default=False):\r\n    if v is None:\r\n        return default\r\n    if isinstance(v, bool):\r\n        return v\r\n    s = str(v).strip().lower()\r\n    if s in ('true', 'yes', 'y', '1', 'on'):\r\n        return True\r\n    if s in ('false', 'no', 'n', '0', 'off'):\r\n        return False\r\n    return default\r\n\r\n\r\ndef as_text(v, default=''):\r\n    if v is None:\r\n        return default\r\n    s = str(v).strip()\r\n    return s if s else default\r\n\r\n\r\ndef parse_number(text):\r\n    \"\"\"'1,500', ' 1500 ', '1500.0' and 1500 all give 1500.0; '' gives None; anything else raises ValueError.\"\"\"\r\n    if text is None:\r\n        return None\r\n    if isinstance(text, (int, float)) and not isinstance(text, bool):\r\n        return float(text)\r\n    s = str(text).strip().replace(',', '').replace(' ', '')\r\n    if s == '':\r\n        return None\r\n    return float(s)\r\n\r\n\r\ndef as_number(v, name, default=None, minimum=None):\r\n    try:\r\n        n = parse_number(v)\r\n    except ValueError:\r\n        raise InputError(\"'{}' should be a number, not '{}'.\".format(name, v))\r\n    if n is None:\r\n        if default is None:\r\n            raise InputError(\"'{}' is empty.\".format(name))\r\n        n = float(default)\r\n    if minimum is not None and n < minimum:\r\n        raise InputError(\"'{}' should be at least {}.\".format(name, minimum))\r\n    return n\r\n\r\n\r\ndef as_int(v, name, default=None, minimum=None):\r\n    n = as_number(v, name, default, minimum)\r\n    if abs(n - round(n)) > 1e-9:\r\n        raise InputError(\"'{}' should be a whole number, not '{}'.\".format(name, v))\r\n    return int(round(n))\r\n\r\n\r\ndef split_list(text):\r\n    \"\"\"'A, B;C' -> ['A', 'B', 'C'] (commas or semicolons; blanks dropped).\"\"\"\r\n    out = []\r\n    for part in str(text or '').replace(';', ',').split(','):\r\n        part = part.strip()\r\n        if part:\r\n            out.append(part)\r\n    return out\r\n\r\n\r\ndef find_category(name):\r\n    \"\"\"A model category by the name Revit shows (Parking, Rooms...), with suggestions when it is misspelt.\"\"\"\r\n    import difflib\r\n    cats = [c for c in doc.Settings.Categories]\r\n    for c in cats:\r\n        if c.Name.lower() == str(name).strip().lower():\r\n            return c\r\n    close = difflib.get_close_matches(str(name), [c.Name for c in cats], n=3, cutoff=0.5)\r\n    raise InputError(\"There is no category named '{}'{}.\".format(\r\n        name, ' (did you mean {}?)'.format(' or '.join(\"'{}'\".format(c) for c in close)) if close else ''))\r\n\r\n\r\ndef unwrap(v):\r\n    \"\"\"What an input node passed in, as Revit API objects: Dynamo's element wrappers (from a Family Types, Levels,\r\n    Sheets or Views dropdown) become the Revit element, lists item by item; anything else is unchanged.\"\"\"\r\n    if v is None:\r\n        return None\r\n    if isinstance(v, (list, tuple)):\r\n        return [unwrap(x) for x in v]\r\n    try:\r\n        return UnwrapElement(v)   # Dynamo for Revit puts this in every Python node's globals\r\n    except Exception:\r\n        pass\r\n    inner = getattr(v, 'InternalElement', None)\r\n    return inner if inner is not None else v\r\n\r\n\r\ndef picked(v):\r\n    \"\"\"A dropdown's pick as a Revit element; None when nothing is picked (a dropdown whose saved name is not in this\r\n    project) or the text is blank.\"\"\"\r\n    v = unwrap(v)\r\n    if isinstance(v, (list, tuple)):\r\n        v = v[0] if v else None\r\n    if isinstance(v, str) and not v.strip():\r\n        return None\r\n    return v\r\n\r\n\r\ndef category_of(v):\r\n    \"\"\"The category picked in a Categories dropdown (Dynamo passes its own Category, carrying the id) or typed by\r\n    name, as Revit's Category; None when nothing is picked.\"\"\"\r\n    v = picked(v)\r\n    if v is None:\r\n        return None\r\n    if isinstance(v, str):\r\n        return find_category(v)\r\n    cid = getattr(v, 'Id', None)\r\n    if hasattr(cid, 'Value') or hasattr(cid, 'IntegerValue'):\r\n        return v   # already Revit's Category\r\n    try:\r\n        want = int(cid)\r\n    except Exception:\r\n        return find_category(str(getattr(v, 'Name', v)))\r\n    for c in doc.Settings.Categories:\r\n        if id_value(c.Id) == want:\r\n            return c\r\n    raise InputError(\"'{}' is not a category of elements this graph can use: pick a main category, such as Parking \"\r\n                     \"or Rooms.\".format(getattr(v, 'Name', want)))\r\n\r\n\r\ndef choice_of(v, allowed, default):\r\n    \"\"\"A Custom Selection's value (or the same word typed), one of allowed.\"\"\"\r\n    s = as_text(v, default).lower()\r\n    if s not in allowed:\r\n        raise InputError(\"'{}' is not one of the choices ({}).\".format(v, ', '.join(allowed)))\r\n    return s\r\n\r\n\r\ndef id_value(eid):\r\n    \"\"\"An ElementId as a Python int (ElementId.Value since Revit 2024; the older property only as a fallback).\"\"\"\r\n    try:\r\n        return int(eid.Value)\r\n    except AttributeError:\r\n        return int(getattr(eid, 'IntegerValue'))\r\n\r\n\r\ndef elem_name(e):\r\n    \"\"\"An element's name. Some element types hide Name from Python, so fall back to the property itself and then to\r\n    the type-name parameter.\"\"\"\r\n    n = None\r\n    try:\r\n        n = e.Name\r\n    except Exception:\r\n        n = None\r\n    if n is None:\r\n        try:\r\n            from Autodesk.Revit.DB import Element as _Element\r\n            n = getattr(_Element, 'Name').__get__(e)\r\n        except Exception:\r\n            n = None\r\n    if n is None:\r\n        try:\r\n            from Autodesk.Revit.DB import BuiltInParameter as _BIP\r\n            n = e.get_Parameter(_BIP.SYMBOL_NAME_PARAM).AsString()\r\n        except Exception:\r\n            n = None\r\n    return '' if n is None else str(n)\r\n\r\n\r\ndef describe(e):\r\n    \"\"\"'Doors 123456 \"M_Single-Flush 0915 x 2134mm\"' style label for reports.\"\"\"\r\n    try:\r\n        cat = e.Category.Name if e.Category is not None else 'Element'\r\n    except Exception:\r\n        cat = 'Element'\r\n    name = elem_name(e)\r\n    return '{} {}{}'.format(cat, id_value(e.Id), ' \"{}\"'.format(name) if name else '')\r\n\r\n\r\ndef is_grouped(e):\r\n    try:\r\n        return e.GroupId is not None and id_value(e.GroupId) != -1\r\n    except Exception:\r\n        return False\r\n\r\n\r\ndef is_pinned(e):\r\n    try:\r\n        return bool(e.Pinned)\r\n    except Exception:\r\n        return False\r\n\r\n\r\ndef not_editable_reason(e):\r\n    \"\"\"Why an element cannot be edited now ('' when it can). In a workshared model, editing an element someone else\r\n    has borrowed, or one changed in central since the last sync, fails the whole transaction, so check first.\"\"\"\r\n    try:\r\n        d = e.Document\r\n        if not d.IsWorkshared:\r\n            return ''\r\n        from Autodesk.Revit.DB import WorksharingUtils, CheckoutStatus, ModelUpdatesStatus\r\n        if WorksharingUtils.GetCheckoutStatus(d, e.Id) == CheckoutStatus.OwnedByOtherUser:\r\n            try:\r\n                owner = WorksharingUtils.GetWorksharingTooltipInfo(d, e.Id).Owner\r\n            except Exception:\r\n                owner = 'another user'\r\n            return 'borrowed by {}'.format(owner)\r\n        if WorksharingUtils.GetModelUpdatesStatus(d, e.Id) in (ModelUpdatesStatus.UpdatedInCentral,\r\n                                                              ModelUpdatesStatus.DeletedInCentral):\r\n            return 'changed in the central model since your last sync (synchronise first)'\r\n    except Exception:\r\n        return ''\r\n    return ''\r\n\r\n\r\ndef param_of(e, key):\r\n    \"\"\"The parameter for a BuiltInParameter or a parameter name (instance first, then type).\"\"\"\r\n    if e is None:\r\n        return None\r\n    if isinstance(key, str):\r\n        p = e.LookupParameter(key)\r\n        if p is None:\r\n            try:\r\n                t = e.Document.GetElement(e.GetTypeId())\r\n                p = t.LookupParameter(key) if t is not None else None\r\n            except Exception:\r\n                p = None\r\n        return p\r\n    return e.get_Parameter(key)\r\n\r\n\r\ndef param_text(e, key):\r\n    \"\"\"A parameter's value as text ('' when missing or empty).\"\"\"\r\n    p = param_of(e, key)\r\n    if p is None or not p.HasValue:\r\n        return ''\r\n    try:\r\n        s = p.AsString()\r\n    except Exception:\r\n        s = None\r\n    if s is None:\r\n        try:\r\n            s = p.AsValueString()\r\n        except Exception:\r\n            s = None\r\n    return '' if s is None else str(s)\r\n\r\n\r\ndef set_text_param(e, key, value):\r\n    \"\"\"Sets a text parameter; raises a readable Exception when it cannot.\"\"\"\r\n    p = param_of(e, key)\r\n    if p is None:\r\n        raise Exception(\"has no parameter '{}'\".format(key))\r\n    if p.IsReadOnly:\r\n        raise Exception(\"its '{}' parameter is read-only\".format(p.Definition.Name))\r\n    if not p.Set(str(value)):\r\n        raise Exception(\"Revit refused the value '{}'\".format(value))\r\n\r\n\r\ndef desktop_folder():\r\n    try:\r\n        from System import Environment\r\n        p = Environment.GetFolderPath(Environment.SpecialFolder.Desktop)\r\n        if p and os.path.isdir(p):\r\n            return str(p)\r\n    except Exception:\r\n        pass\r\n    home = os.path.expanduser('~')\r\n    p = os.path.join(home, 'Desktop')\r\n    return p if os.path.isdir(p) else home\r\n\r\n\r\ndef documents_folder():\r\n    try:\r\n        from System import Environment\r\n        p = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)\r\n        if p and os.path.isdir(p):\r\n            return str(p)\r\n    except Exception:\r\n        pass\r\n    return desktop_folder()\r\n\r\n\r\ndef resolve_input_path(path):\r\n    \"\"\"Paths may be relative to the graph's folder (Dynamo's File Path node resolves those itself).\"\"\"\r\n    p = os.path.expandvars(os.path.expanduser(str(path or '').strip().strip('\"')))\r\n    return os.path.normpath(p) if p else ''\r\n\r\n\r\nclass Report(object):\r\n    \"\"\"The Watch node's result: a one-line summary, then sections of detail.\"\"\"\r\n    LIMIT = 300\r\n\r\n    def __init__(self):\r\n        self.sections = []\r\n        self.summary = ''\r\n\r\n    def section(self, title, lines):\r\n        lines = [str(x) for x in lines]\r\n        if lines:\r\n            self.sections.append((title, lines))\r\n\r\n    def lines(self):\r\n        out = [self.summary]\r\n        for title, lines in self.sections:\r\n            out.append('')\r\n            out.append('{} ({}):'.format(title, len(lines)))\r\n            shown = lines[:self.LIMIT]\r\n            out.extend('  ' + x for x in shown)\r\n            if len(lines) > len(shown):\r\n                out.append('  ... and {} more'.format(len(lines) - len(shown)))\r\n        return out\r\n\r\n\r\nclass RunTransaction(object):\r\n    \"\"\"The whole run as one named transaction, so one Undo reverses it. Rolls back on any error, and always when\r\n    commit is False: a Preview can then do the real work, report exactly what happened, and leave nothing behind.\"\"\"\r\n\r\n    def __init__(self, document, name, commit=True):\r\n        self.doc = document\r\n        self.name = name\r\n        self.commit = commit\r\n        self.t = None\r\n\r\n    def __enter__(self):\r\n        TransactionManager.Instance.ForceCloseTransaction()\r\n        self.t = Transaction(self.doc, self.name)\r\n        self.t.Start()\r\n        return self\r\n\r\n    def __exit__(self, exc_type, exc, tb):\r\n        if exc_type is None and self.commit:\r\n            status = self.t.Commit()\r\n            if status != TransactionStatus.Committed:\r\n                raise Exception('Revit did not commit the changes ({}).'.format(status))\r\n        elif self.t.HasStarted() and not self.t.HasEnded():\r\n            self.t.RollBack()\r\n        return False\r\n\r\n\r\ndef run_graph(body):\r\n    \"\"\"Runs body(report) and returns the Watch lines; input problems and errors become readable lines too.\"\"\"\r\n    report = Report()\r\n    try:\r\n        body(report)\r\n    except InputError as ex:\r\n        report.summary = 'Nothing changed: ' + str(ex)\r\n    except Exception as ex:\r\n        try:\r\n            TransactionManager.Instance.ForceCloseTransaction()\r\n        except Exception:\r\n            pass\r\n        report.summary = 'Nothing changed: the run stopped with an error: {}'.format(ex)\r\n        report.section('Details for a bug report', traceback.format_exc().splitlines())\r\n    return report.lines()\r\n# ---------------------------------------------------------------- end of shared code\r\n# ---------------------------------------------------------------- aoarchi workbook reader and writer (lib/xlsx.py)\r\n# .xlsx files are zip archives of XML, so Python's standard library reads and writes them; Excel need not be installed.\r\nimport zipfile\r\nimport xml.etree.ElementTree as ET\r\nfrom xml.sax.saxutils import escape as _xml_escape\r\n\r\n_X = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'\r\n_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'\r\n_PR = 'http://schemas.openxmlformats.org/package/2006/relationships'\r\n\r\n\r\ndef _col_index(ref):\r\n    \"\"\"'C12' -> 2 (zero-based column).\"\"\"\r\n    n = 0\r\n    for ch in ref:\r\n        if ch.isalpha():\r\n            n = n * 26 + (ord(ch.upper()) - 64)\r\n        else:\r\n            break\r\n    return n - 1\r\n\r\n\r\ndef _col_name(i):\r\n    s = ''\r\n    i += 1\r\n    while i:\r\n        i, r = divmod(i - 1, 26)\r\n        s = chr(65 + r) + s\r\n    return s\r\n\r\n\r\ndef _number_text(v):\r\n    \"\"\"Excel stores 1500 as '1500' or '1500.0'; show whole numbers without the .0.\"\"\"\r\n    try:\r\n        f = float(v)\r\n    except ValueError:\r\n        return v\r\n    if f == int(f) and abs(f) < 1e15:\r\n        return str(int(f))\r\n    return repr(f)\r\n\r\n\r\ndef read_sheet(path, sheet=None):\r\n    \"\"\"Rows of the named (or first) worksheet as lists of text, empty cells as ''. Raises Exception with a plain\r\n    message for a missing file, a .xls or .csv file, or a missing sheet.\"\"\"\r\n    if not path:\r\n        raise Exception('No workbook was given.')\r\n    if not os.path.isfile(path):\r\n        raise Exception('The workbook was not found: {}'.format(path))\r\n    if not path.lower().endswith(('.xlsx', '.xlsm')):\r\n        raise Exception('Save the workbook as an Excel Workbook (.xlsx): {}'.format(os.path.basename(path)))\r\n    ns = {'x': _X}\r\n    try:\r\n        z = zipfile.ZipFile(path, 'r')\r\n    except zipfile.BadZipFile:\r\n        raise Exception('The workbook could not be read (is it open in Excel with unsaved changes, or not .xlsx?): {}'\r\n                        .format(os.path.basename(path)))\r\n    with z:\r\n        names = set(z.namelist())\r\n        shared = []\r\n        if 'xl/sharedStrings.xml' in names:\r\n            root = ET.fromstring(z.read('xl/sharedStrings.xml'))\r\n            for si in root.findall('x:si', ns):\r\n                shared.append(''.join(t.text or '' for t in si.iter('{%s}t' % _X)))\r\n        wb = ET.fromstring(z.read('xl/workbook.xml'))\r\n        rels = ET.fromstring(z.read('xl/_rels/workbook.xml.rels'))\r\n        targets = dict((r.get('Id'), r.get('Target')) for r in rels)\r\n        chosen = None\r\n        available = []\r\n        for s in wb.findall('x:sheets/x:sheet', ns):\r\n            available.append(s.get('name'))\r\n            if chosen is None and (sheet is None or s.get('name', '').strip().lower() == str(sheet).strip().lower()):\r\n                chosen = targets.get(s.get('{%s}id' % _R))\r\n        if chosen is None:\r\n            raise Exception(\"The workbook has no sheet named '{}' (it has: {}).\".format(sheet, ', '.join(available)))\r\n        part = chosen.lstrip('/') if chosen.startswith('/') else 'xl/' + chosen\r\n        root = ET.fromstring(z.read(part))\r\n    rows = []\r\n    for row in root.iter('{%s}row' % _X):\r\n        r = int(row.get('r', len(rows) + 1))\r\n        while len(rows) < r - 1:\r\n            rows.append([])\r\n        values = []\r\n        for c in row.findall('x:c', ns):\r\n            i = _col_index(c.get('r', _col_name(len(values))))\r\n            t = c.get('t', 'n')\r\n            if t == 'inlineStr':\r\n                text = ''.join(x.text or '' for x in c.iter('{%s}t' % _X))\r\n            else:\r\n                v = c.find('x:v', ns)\r\n                raw = v.text if v is not None and v.text is not None else ''\r\n                if t == 's':\r\n                    text = shared[int(raw)] if raw.isdigit() and int(raw) < len(shared) else ''\r\n                elif t == 'b':\r\n                    text = 'TRUE' if raw == '1' else 'FALSE'\r\n                elif t in ('str', 'e'):\r\n                    text = raw\r\n                else:\r\n                    text = _number_text(raw) if raw else ''\r\n            while len(values) < i:\r\n                values.append('')\r\n            values.append(text.strip())\r\n        rows.append(values)\r\n    width = max([len(r) for r in rows] or [0])\r\n    return [r + [''] * (width - len(r)) for r in rows]\r\n\r\n\r\ndef _clean_xml_text(s):\r\n    s = ''.join(ch for ch in str(s) if ch in '\\t\\n\\r' or ord(ch) >= 32)\r\n    return _xml_escape(s)\r\n\r\n\r\ndef _sheet_name(name, used):\r\n    bad = '[]:*?/\\\\'\r\n    base = ''.join('_' if ch in bad else ch for ch in str(name)).strip(\"'\")[:31] or 'Sheet'\r\n    n, k = base, 2\r\n    while n.lower() in used:\r\n        suffix = ' ({})'.format(k)\r\n        n = base[:31 - len(suffix)] + suffix\r\n        k += 1\r\n    used.add(n.lower())\r\n    return n\r\n\r\n\r\ndef write_workbook(path, sheets):\r\n    \"\"\"Writes [(sheet name, header row, rows), ...] as an .xlsx: bold frozen header, filter, sized columns.\r\n    Numbers (int/float) are stored as numbers, everything else as text.\"\"\"\r\n    used = set()\r\n    parts = []\r\n    for idx, (name, header, rows) in enumerate(sheets):\r\n        sname = _sheet_name(name, used)\r\n        table = [list(header)] + [list(r) for r in rows]\r\n        ncols = max([len(r) for r in table] or [1])\r\n        widths = [8] * ncols\r\n        xml_rows = []\r\n        for ri, r in enumerate(table):\r\n            cells = []\r\n            for ci, v in enumerate(r):\r\n                if v is None or v == '':\r\n                    continue\r\n                ref = '{}{}'.format(_col_name(ci), ri + 1)\r\n                style = ' s=\"1\"' if ri == 0 else ''\r\n                if isinstance(v, bool) or not isinstance(v, (int, float)):\r\n                    text = str(v)\r\n                    cells.append('<c r=\"{}\" t=\"inlineStr\"{}><is><t xml:space=\"preserve\">{}</t></is></c>'\r\n                                 .format(ref, style, _clean_xml_text(text)))\r\n                else:\r\n                    text = _number_text(repr(float(v)))\r\n                    cells.append('<c r=\"{}\"{}><v>{}</v></c>'.format(ref, style, text))\r\n                widths[ci] = min(80, max(widths[ci], len(text) + 2))\r\n            xml_rows.append('<row r=\"{}\">{}</row>'.format(ri + 1, ''.join(cells)))\r\n        last = '{}{}'.format(_col_name(ncols - 1), max(1, len(table)))\r\n        cols = ''.join('<col min=\"{0}\" max=\"{0}\" width=\"{1}\" customWidth=\"1\"/>'.format(i + 1, w)\r\n                       for i, w in enumerate(widths))\r\n        sheet_xml = (\r\n            '<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>'\r\n            '<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\">'\r\n            '<dimension ref=\"A1:{last}\"/>'\r\n            '<sheetViews><sheetView workbookViewId=\"0\"{sel}>'\r\n            '<pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/>'\r\n            '<selection pane=\"bottomLeft\" activeCell=\"A2\" sqref=\"A2\"/></sheetView></sheetViews>'\r\n            '<sheetFormatPr defaultRowHeight=\"15\"/><cols>{cols}</cols>'\r\n            '<sheetData>{rows}</sheetData>'\r\n            '<autoFilter ref=\"A1:{last}\"/>'\r\n            '<pageMargins left=\"0.7\" right=\"0.7\" top=\"0.75\" bottom=\"0.75\" header=\"0.3\" footer=\"0.3\"/>'\r\n            '</worksheet>').format(x=_X, r=_R, last=last, cols=cols, rows=''.join(xml_rows),\r\n                                   sel=' tabSelected=\"1\"' if idx == 0 else '')\r\n        parts.append((sname, last, sheet_xml))\r\n\r\n    content_types = (\r\n        '<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>'\r\n        '<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">'\r\n        '<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>'\r\n        '<Default Extension=\"xml\" ContentType=\"application/xml\"/>'\r\n        '<Override PartName=\"/xl/workbook.xml\" '\r\n        'ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>'\r\n        '<Override PartName=\"/xl/styles.xml\" '\r\n        'ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>'\r\n        + ''.join('<Override PartName=\"/xl/worksheets/sheet{}.xml\" '\r\n                  'ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>'\r\n                  .format(i + 1) for i in range(len(parts)))\r\n        + '</Types>')\r\n    root_rels = (\r\n        '<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>'\r\n        '<Relationships xmlns=\"{}\"><Relationship Id=\"rId1\" '\r\n        'Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" '\r\n        'Target=\"xl/workbook.xml\"/></Relationships>').format(_PR)\r\n    workbook = (\r\n        '<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>'\r\n        '<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><bookViews><workbookView activeTab=\"0\"/></bookViews><sheets>{s}</sheets>'\r\n        '<definedNames>{d}</definedNames></workbook>').format(\r\n            x=_X, r=_R,\r\n            s=''.join('<sheet name=\"{}\" sheetId=\"{}\" r:id=\"rId{}\"/>'.format(_clean_xml_text(n), i + 1, i + 1)\r\n                      for i, (n, _, _) in enumerate(parts)),\r\n            d=''.join('<definedName name=\"_xlnm._FilterDatabase\" localSheetId=\"{}\" hidden=\"1\">\\'{}\\'!$A$1:${}${}'\r\n                      '</definedName>'.format(i, _clean_xml_text(n).replace(\"'\", \"''\"),\r\n                                              ''.join(ch for ch in last if ch.isalpha()),\r\n                                              ''.join(ch for ch in last if ch.isdigit()))\r\n                      for i, (n, last, _) in enumerate(parts)))\r\n    wb_rels = (\r\n        '<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"{}\">'.format(_PR)\r\n        + ''.join('<Relationship Id=\"rId{0}\" '\r\n                  'Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" '\r\n                  'Target=\"worksheets/sheet{0}.xml\"/>'.format(i + 1) for i in range(len(parts)))\r\n        + '<Relationship Id=\"rId{}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" '\r\n          'Target=\"styles.xml\"/></Relationships>'.format(len(parts) + 1))\r\n    styles = (\r\n        '<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>'\r\n        '<styleSheet xmlns=\"{}\">'\r\n        '<fonts count=\"2\"><font><sz val=\"11\"/><name val=\"Calibri\"/><family val=\"2\"/></font>'\r\n        '<font><b/><sz val=\"11\"/><name val=\"Calibri\"/><family val=\"2\"/></font></fonts>'\r\n        '<fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill>'\r\n        '</fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'\r\n        '<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>'\r\n        '<cellXfs count=\"2\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>'\r\n        '<xf numFmtId=\"0\" fontId=\"1\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\"/></cellXfs>'\r\n        '<cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>'\r\n        '</styleSheet>').format(_X)\r\n    folder = os.path.dirname(os.path.abspath(path))\r\n    if folder and not os.path.isdir(folder):\r\n        os.makedirs(folder)\r\n    tmp = path + '.tmp'\r\n    with zipfile.ZipFile(tmp, 'w', zipfile.ZIP_DEFLATED) as z:\r\n        z.writestr('[Content_Types].xml', content_types)\r\n        z.writestr('_rels/.rels', root_rels)\r\n        z.writestr('xl/workbook.xml', workbook)\r\n        z.writestr('xl/_rels/workbook.xml.rels', wb_rels)\r\n        z.writestr('xl/styles.xml', styles)\r\n        for i, (_, _, xml) in enumerate(parts):\r\n            z.writestr('xl/worksheets/sheet{}.xml'.format(i + 1), xml)\r\n    if os.path.exists(path):\r\n        os.remove(path)\r\n    os.rename(tmp, path)\r\n    return path\r\n\r\n\r\ndef report_folder(where):\r\n    \"\"\"Where a report goes, from a 'Save the report to' dropdown: desktop (or blank), documents, model (the model\r\n    file's folder; the Desktop for a cloud or unsaved model), or a folder path.\"\"\"\r\n    w = as_text(where)\r\n    key = w.lower()\r\n    if key in ('', 'desktop'):\r\n        return desktop_folder()\r\n    if key == 'documents':\r\n        return documents_folder()\r\n    if key == 'model':\r\n        p = str(getattr(doc, 'PathName', '') or '')\r\n        folder = os.path.dirname(p) if p else ''\r\n        return folder if folder and os.path.isdir(folder) else desktop_folder()\r\n    return resolve_input_path(w)\r\n\r\n\r\ndef report_path(where, label):\r\n    \"\"\"'<folder>/<model> <label> <yyyy-mm-dd hhmm>.xlsx', the folder from report_folder.\"\"\"\r\n    import datetime\r\n    import re\r\n    base = report_folder(where)\r\n    if not os.path.isdir(base):\r\n        raise InputError('The report folder does not exist: {}'.format(base))\r\n    title = re.sub(r'\\.rvt$', '', str(doc.Title or 'model'), flags=re.IGNORECASE)\r\n    title = re.sub(r'[\\\\/:*?\"<>|]+', '_', title).strip() or 'model'\r\n    stamp = datetime.datetime.now().strftime('%Y-%m-%d %H%M')\r\n    return os.path.join(base, '{} {} {}.xlsx'.format(title, label, stamp))\r\n\r\n\r\ndef save_report(report, path, sheets):\r\n    \"\"\"Writes the workbook and says where; a locked or unwritable file is reported, not fatal.\"\"\"\r\n    try:\r\n        write_workbook(path, sheets)\r\n        report.section('Report', [path])\r\n        return path\r\n    except Exception as ex:\r\n        report.section('Report not written', ['{} ({})'.format(path, ex)])\r\n        return None\r\n# ---------------------------------------------------------------- end of workbook code\r\nimport re\r\nfrom Autodesk.Revit.DB import BuiltInCategory, BuiltInParameter, ElementId, FilteredElementCollector, Wall\r\nfrom System.Collections.Generic import List\r\n\r\nDEFAULT_NAMES = ('Fire_Rating_FRL',)\r\nDOOR_BUILT_IN = (BuiltInParameter.DOOR_FIRE_RATING, BuiltInParameter.FIRE_RATING)\r\nWALL_BUILT_IN = (BuiltInParameter.FIRE_RATING,)\r\nDASHES = '\\u2010\\u2011\\u2012\\u2013\\u2014\\u2212'\r\nNO_RATING = ('', '-', 'none', 'nil', 'n/a', 'na', 'norating', 'nofrl', 'unrated')\r\nSTATUS = {'missing': 'No FRL', 'below': 'Below what the wall needs', 'unreadable': \"FRL can't be read\",\r\n          'wall': \"Wall FRL can't be read\", 'ok': 'OK'}\r\n\r\n\r\ndef parse_frl(text):\r\n    \"\"\"'-/60/30' -> (0, 60, 30); also '60-60-60', 'FRL 90/90/90', unicode dashes. None when there is no rating;\r\n    ValueError when it cannot be read.\"\"\"\r\n    s = str(text or '').strip()\r\n    for ch in DASHES:\r\n        s = s.replace(ch, '-')\r\n    s = re.sub(r'(?i)^frl[\\s:_]*', '', s).replace(' ', '')\r\n    if s.lower() in NO_RATING:\r\n        return None\r\n    if '/' in s:\r\n        parts = s.split('/')\r\n    elif re.match(r'^\\d+-\\d+-\\d+$', s):\r\n        parts = s.split('-')\r\n    else:\r\n        raise ValueError(text)\r\n    if len(parts) != 3:\r\n        raise ValueError(text)\r\n    out = []\r\n    for p in parts:\r\n        if p in ('', '-', '--'):\r\n            out.append(0)\r\n        elif p.isdigit():\r\n            out.append(int(p))\r\n        else:\r\n            raise ValueError(text)\r\n    return tuple(out) if any(out) else None\r\n\r\n\r\ndef frl_text(frl):\r\n    return '/'.join('-' if v == 0 else str(v) for v in frl) if frl else ''\r\n\r\n\r\ndef meets(have, need):\r\n    return all(h >= n for h, n in zip(have, need))\r\n\r\n\r\ndef read_frl(e, names, built_in):\r\n    \"\"\"(text, where) of the first FRL parameter with a value: the named ones on the element then its type, then the\r\n    built-in ones the same way. ('', '') when there is none.\"\"\"\r\n    owners = [e]\r\n    try:\r\n        t = doc.GetElement(e.GetTypeId())\r\n        if t is not None:\r\n            owners.append(t)\r\n    except Exception:\r\n        pass\r\n    keys = [(n, n) for n in names] + [(b, 'Fire Rating') for b in built_in]\r\n    for key, label in keys:\r\n        for owner in owners:\r\n            try:\r\n                p = owner.LookupParameter(key) if isinstance(key, str) else owner.get_Parameter(key)\r\n            except Exception:\r\n                p = None\r\n            if p is None or not p.HasValue:\r\n                continue\r\n            s = p.AsString()\r\n            if s is None:\r\n                s = p.AsValueString()\r\n            if s is not None and str(s).strip():\r\n                return str(s).strip(), label\r\n    return '', ''\r\n\r\n\r\ndef read_rules(rows):\r\n    \"\"\"{wall FRL: (door FRL needed, note, row)} from the workbook rows, and the rows it could not use.\"\"\"\r\n    rules, problems = {}, []\r\n    for i, r in enumerate(rows, 1):\r\n        cells = [(r[k] if k < len(r) else '').strip() for k in range(3)]\r\n        if not any(cells) or (i == 1 and not re.search(r'\\d', cells[0] + cells[1])):\r\n            continue\r\n        try:\r\n            wall, door = parse_frl(cells[0]), parse_frl(cells[1])\r\n        except ValueError as ex:\r\n            problems.append(\"Row {}: '{}' is not an FRL such as -/60/30.\".format(i, ex))\r\n            continue\r\n        if wall is None or door is None:\r\n            problems.append('Row {}: give the wall FRL and the door FRL it needs.'.format(i))\r\n            continue\r\n        if wall in rules:\r\n            problems.append('Row {}: walls rated {} already have a rule in row {}.'.format(\r\n                i, frl_text(wall), rules[wall][2]))\r\n            continue\r\n        rules[wall] = (door, cells[2], i)\r\n    return rules, problems\r\n\r\n\r\ndef load_rules(path):\r\n    try:\r\n        try:\r\n            rows = read_sheet(path, 'Rules')\r\n        except Exception as ex:\r\n            if 'no sheet named' not in str(ex):\r\n                raise\r\n            rows = read_sheet(path)\r\n    except Exception as ex:\r\n        raise InputError(str(ex))\r\n    rules, problems = read_rules(rows)\r\n    if not rules:\r\n        raise InputError('The rules workbook has no rules (wall FRL, door FRL needed).' +\r\n                         (' ' + problems[0] if problems else ''))\r\n    return rules, problems\r\n\r\n\r\ndef name_of(e):\r\n    try:\r\n        return elem_name(e) if e is not None else ''\r\n    except Exception:\r\n        return ''\r\n\r\n\r\ndef door_label(d):\r\n    mark = param_text(d, BuiltInParameter.ALL_MODEL_MARK)\r\n    sym = getattr(d, 'Symbol', None)\r\n    family = str(getattr(sym, 'FamilyName', '') or '')\r\n    kind = '{}: {}'.format(family, elem_name(d)) if family else elem_name(d)\r\n    level = name_of(doc.GetElement(d.LevelId)) if d.LevelId is not None else ''\r\n    return '{} {}{}'.format(mark or 'Door {}'.format(id_value(d.Id)), kind, ' ({})'.format(level) if level else '')\r\n\r\n\r\ndef rooms_of(d):\r\n    names = []\r\n    for attr in ('FromRoom', 'ToRoom'):\r\n        try:\r\n            r = getattr(d, attr)\r\n        except Exception:\r\n            r = None\r\n        if r is not None:\r\n            names.append('{} {}'.format(param_text(r, BuiltInParameter.ROOM_NAME), r.Number or '').strip())\r\n    return ' / '.join(n for n in names if n)\r\n\r\n\r\ndef main(report):\r\n    scope = choice_of(_in(0), ('model', 'view'), 'model')\r\n    mode = choice_of(_in(1), ('rules', 'any'), 'rules')\r\n    rules_path = resolve_input_path(_in(2, ''))\r\n    custom = as_text(_in(3))\r\n    select = as_bool(_in(4), True)\r\n    save_to = choice_of(_in(5), ('desktop', 'documents', 'model', 'none'), 'desktop')\r\n    names, door_bips, wall_bips = ((custom,), (), ()) if custom else (DEFAULT_NAMES, DOOR_BUILT_IN, WALL_BUILT_IN)\r\n    where = \"'{}'\".format(custom) if custom else 'Fire_Rating_FRL or Fire Rating'\r\n\r\n    rules, rule_problems = load_rules(rules_path) if mode == 'rules' else ({}, [])\r\n    if scope == 'view':\r\n        view = doc.ActiveView\r\n        if view is None:\r\n            raise InputError('There is no active view: open a plan, or check every door in the model.')\r\n        collector = FilteredElementCollector(doc, view.Id)\r\n    else:\r\n        collector = FilteredElementCollector(doc)\r\n    doors = collector.OfCategory(BuiltInCategory.OST_Doors).WhereElementIsNotElementType().ToElements()\r\n\r\n    checked, fails, unrated, demolished, unhosted, no_rule = [], [], 0, 0, 0, {}\r\n    for d in doors:\r\n        if id_value(d.DemolishedPhaseId) != -1:\r\n            demolished += 1\r\n            continue\r\n        host = getattr(d, 'Host', None)\r\n        if host is None or not isinstance(host, Wall):\r\n            unhosted += 1\r\n            continue\r\n        wall_text, _ = read_frl(host, names, wall_bips)\r\n        wall_type = name_of(doc.GetElement(host.GetTypeId())) or name_of(host)\r\n        try:\r\n            wall_frl = parse_frl(wall_text)\r\n        except ValueError:\r\n            checked.append((d, 'wall', '', '', wall_type, wall_text, '', ''))\r\n            continue\r\n        if wall_frl is None:\r\n            unrated += 1\r\n            continue\r\n        need, rule = None, 'any FRL'\r\n        if mode == 'rules':\r\n            if wall_frl in rules:\r\n                need, note, row = rules[wall_frl]\r\n                rule = 'row {}{}'.format(row, ': ' + note if note else '')\r\n            else:\r\n                no_rule[frl_text(wall_frl)] = no_rule.get(frl_text(wall_frl), 0) + 1\r\n                rule = 'no rule for {}: any FRL'.format(frl_text(wall_frl))\r\n        door_text, source = read_frl(d, names, door_bips)\r\n        try:\r\n            door_frl = parse_frl(door_text)\r\n            status = 'missing' if door_frl is None else ('below' if need and not meets(door_frl, need) else 'ok')\r\n        except ValueError:\r\n            status = 'unreadable'\r\n        checked.append((d, status, door_text, source, wall_type, frl_text(wall_frl), frl_text(need), rule))\r\n\r\n    if not checked:\r\n        report.summary = 'No doors in fire-rated walls among {} door(s) checked (walls read from {}).'.format(\r\n            len(doors), where)\r\n    for d, status, door_text, source, wall_type, wall_frl, need, rule in checked:\r\n        if status == 'ok':\r\n            continue\r\n        label = door_label(d)\r\n        if status == 'missing':\r\n            line = '{}: no FRL; its wall {} is {}, so it needs {}'.format(\r\n                label, wall_type, wall_frl, need or 'an FRL')\r\n        elif status == 'below':\r\n            line = '{}: {} is below the {} its wall {} ({}) needs'.format(label, door_text, need, wall_type, wall_frl)\r\n        elif status == 'unreadable':\r\n            line = \"{}: its FRL '{}' cannot be read (write it like -/60/30)\".format(label, door_text)\r\n        else:\r\n            line = \"{}: its wall {} has an FRL that cannot be read: '{}'\".format(label, wall_type, wall_frl)\r\n        fails.append((status, line, d))\r\n\r\n    counts = dict((k, sum(1 for f in fails if f[0] == k)) for k in ('missing', 'below', 'unreadable', 'wall'))\r\n    ok = sum(1 for c in checked if c[1] == 'ok')\r\n    if checked:\r\n        report.summary = ('Doors in fire-rated walls: {} checked, {} to fix ({} without an FRL, {} below what the '\r\n                          'wall needs, {} unreadable), {} OK.').format(\r\n            len(checked), len(fails), counts['missing'], counts['below'], counts['unreadable'] + counts['wall'], ok)\r\n    report.section('No FRL', [f[1] for f in fails if f[0] == 'missing'])\r\n    report.section('Below what the wall needs', [f[1] for f in fails if f[0] == 'below'])\r\n    report.section(\"Can't be read\", [f[1] for f in fails if f[0] in ('unreadable', 'wall')])\r\n    notes = []\r\n    if mode == 'rules' and no_rule:\r\n        notes.append('No rule for walls rated {} ({} door(s)): any door FRL was accepted. Add a row to the rules '\r\n                     'workbook.'.format(', '.join(sorted(no_rule)), sum(no_rule.values())))\r\n    if unrated:\r\n        notes.append('{} door(s) are in walls with no FRL and were not checked.'.format(unrated))\r\n    if demolished:\r\n        notes.append('{} demolished door(s) were left out.'.format(demolished))\r\n    if unhosted:\r\n        notes.append('{} door(s) not hosted by a wall were left out.'.format(unhosted))\r\n    if select and fails and uidoc is not None:\r\n        try:\r\n            uidoc.Selection.SetElementIds(List[ElementId]([f[2].Id for f in fails]))\r\n            notes.append('The {} door(s) to fix are selected in Revit.'.format(len(fails)))\r\n        except Exception as ex:\r\n            notes.append('Could not select the doors: {}'.format(ex))\r\n    report.section('Rules workbook rows not used', rule_problems)\r\n    report.section('Notes', notes)\r\n\r\n    if checked and save_to != 'none':\r\n        order = {'missing': 0, 'below': 1, 'unreadable': 2, 'wall': 3, 'ok': 4}\r\n        rows = []\r\n        for d, status, door_text, source, wall_type, wall_frl, need, rule in sorted(\r\n                checked, key=lambda c: (order[c[1]], door_label(c[0]))):\r\n            sym = getattr(d, 'Symbol', None)\r\n            level = name_of(doc.GetElement(d.LevelId)) if d.LevelId is not None else ''\r\n            rows.append([STATUS[status], id_value(d.Id), param_text(d, BuiltInParameter.ALL_MODEL_MARK),\r\n                         str(getattr(sym, 'FamilyName', '') or ''), elem_name(d), level, rooms_of(d), door_text,\r\n                         source, wall_type, wall_frl, need or ('any FRL' if status != 'wall' else ''), rule])\r\n        header = ['Status', 'Element id', 'Mark', 'Family', 'Type', 'Level', 'Rooms', 'Door FRL', 'Read from',\r\n                  'Wall type', 'Wall FRL', 'Door needs', 'Rule']\r\n        save_report(report, report_path(save_to, 'door FRL check'), [('Doors', header, rows)])\r\n\r\n\r\n# ---- run ----\r\nOUT = run_graph(main)\r\n",
+      "Engine": "CPython3",
+      "VariableInputPorts": true,
+      "Id": "a5fcb531b2c3525fabe263afc6248c55",
+      "NodeType": "PythonScriptNode",
+      "Inputs": [
+        {
+          "Id": "b87b3b0a41f6556b849886b17163f169",
+          "Name": "IN[0]",
+          "Description": "Input #0",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "2e3cf8a0cad0576eb8ff319c5f2af084",
+          "Name": "IN[1]",
+          "Description": "Input #1",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "b9209ee5e0df50b990fa9fe97c341418",
+          "Name": "IN[2]",
+          "Description": "Input #2",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "9fdb2d9ee8d858458793739171418a13",
+          "Name": "IN[3]",
+          "Description": "Input #3",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "550fc2aba5075987829b18bee4e3cc58",
+          "Name": "IN[4]",
+          "Description": "Input #4",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "d476302476fc50e7b93015a85eef7cb4",
+          "Name": "IN[5]",
+          "Description": "Input #5",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Outputs": [
+        {
+          "Id": "83885783351053eb88953ab84271195f",
+          "Name": "OUT",
+          "Description": "Result of the python script",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Runs an embedded Python script."
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Watch, CoreNodeModels",
+      "WatchWidth": 720.0,
+      "WatchHeight": 520.0,
+      "Id": "8d3780e65e0f5d70a9ce9fd4b47b4c69",
+      "NodeType": "ExtensionNode",
+      "Inputs": [
+        {
+          "Id": "4da544aa37525fd5ae9ffca97108a8ad",
+          "Name": "",
+          "Description": "Node to show output from",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Outputs": [
+        {
+          "Id": "2144be1711045f30ba46629b70c5db84",
+          "Name": "",
+          "Description": "Node output",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Visualizes a node's output"
+    }
+  ],
+  "Connectors": [
+    {
+      "Start": "e35794396fe8579eb8d0e84d318e6543",
+      "End": "b87b3b0a41f6556b849886b17163f169",
+      "Id": "cef527121a7d5f9d957a6ac7c14ee698",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "c73176c6159d5a0aa89eebdfcf57bc7e",
+      "End": "2e3cf8a0cad0576eb8ff319c5f2af084",
+      "Id": "856963da724056a1a20b76896fc5bfb2",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "e77059361b565d4b9099bab079fff52a",
+      "End": "b9209ee5e0df50b990fa9fe97c341418",
+      "Id": "d8a16a2af04250c38e94d23d38725aff",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "e81a7a6df7d953b0b5de4c758f07a91f",
+      "End": "9fdb2d9ee8d858458793739171418a13",
+      "Id": "63dc36d7da8f5a5ab26f98855aee2c1b",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "c6b82a15c3715c369f7c42f040816cec",
+      "End": "550fc2aba5075987829b18bee4e3cc58",
+      "Id": "204004bdfc3f5abe99e8d6386fd60703",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "31deb11c443f5dcb9ac33dfc812dbcdd",
+      "End": "d476302476fc50e7b93015a85eef7cb4",
+      "Id": "e4ba3bd4ac1b5d19aeb8e2c8aa40ceb4",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "83885783351053eb88953ab84271195f",
+      "End": "4da544aa37525fd5ae9ffca97108a8ad",
+      "Id": "c7ff2b5e903b5857b89a8eb4f48a67c6",
+      "IsHidden": "False"
+    }
+  ],
+  "Dependencies": [],
+  "NodeLibraryDependencies": [],
+  "EnableLegacyPolyCurveBehavior": true,
+  "Thumbnail": "",
+  "GraphDocumentationURL": null,
+  "ExtensionWorkspaceData": [
+    {
+      "ExtensionGuid": "28992e1d-abb9-417f-8b1b-05e053bee670",
+      "Name": "Properties",
+      "Version": "3.3",
+      "Data": {}
+    },
+    {
+      "ExtensionGuid": "DFBD9CC0-DB40-457A-939E-8C8555555A9D",
+      "Name": "Generative Design",
+      "Version": "8.2",
+      "Data": {}
+    }
+  ],
+  "Author": "Angus O (aoarchi)",
+  "Linting": {
+    "activeLinter": "None",
+    "activeLinterId": "7b75fb44-43fd-4631-a878-29f4d5d8399a",
+    "warningCount": 0,
+    "errorCount": 0
+  },
+  "Bindings": [],
+  "View": {
+    "Dynamo": {
+      "ScaleFactor": 1.0,
+      "HasRunWithoutCrash": true,
+      "IsVisibleInDynamoLibrary": true,
+      "Version": "3.3.0.6316",
+      "RunType": "Manual",
+      "RunPeriod": "1000"
+    },
+    "Camera": {
+      "Name": "_Background Preview",
+      "EyeX": -17.0,
+      "EyeY": 24.0,
+      "EyeZ": 50.0,
+      "LookX": 12.0,
+      "LookY": -13.0,
+      "LookZ": -58.0,
+      "UpX": 0.0,
+      "UpY": 1.0,
+      "UpZ": 0.0
+    },
+    "ConnectorPins": [],
+    "NodeViews": [
+      {
+        "Id": "68e87d9e65e75b1285820d8f95019c66",
+        "Name": "Doors to check",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 0.0
+      },
+      {
+        "Id": "73deec76e59c5585adbe6e78e98ec992",
+        "Name": "Required door FRL",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 130.0
+      },
+      {
+        "Id": "620058033ff75c22aa0bde123c1321ec",
+        "Name": "Rules workbook",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 260.0
+      },
+      {
+        "Id": "e1ff5d9cf34d547db590db122d665c99",
+        "Name": "FRL parameter",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 390.0
+      },
+      {
+        "Id": "b3c9da566b9554148a25dd92dca9ca28",
+        "Name": "Select the doors to fix",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 520.0
+      },
+      {
+        "Id": "d06a2a130c83530484bc3e5789cde072",
+        "Name": "Save the report to",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 650.0
+      },
+      {
+        "Id": "a5fcb531b2c3525fabe263afc6248c55",
+        "Name": "Door FRL Check",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 520.0,
+        "Y": 325.0
+      },
+      {
+        "Id": "8d3780e65e0f5d70a9ce9fd4b47b4c69",
+        "Name": "Result",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": true,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 900.0,
+        "Y": 325.0
+      }
+    ],
+    "Annotations": [],
+    "X": 60.0,
+    "Y": 120.0,
+    "Zoom": 0.75
+  }
+}

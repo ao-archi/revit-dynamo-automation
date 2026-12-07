@@ -1,0 +1,283 @@
+{
+  "Uuid": "ad95577b-266c-5312-859e-7fcafc6456d7",
+  "IsCustomNode": false,
+  "Description": "Finds tags whose element in a linked model no longer exists, by view, and deletes them only when Delete is switched on. Refuses to delete while any link is unloaded.",
+  "Name": "Orphaned_Tag_Cleaner",
+  "ElementResolver": {
+    "ResolutionMap": {}
+  },
+  "Inputs": [
+    {
+      "Id": "c302c101dcc95bb980c0746c101c04a9",
+      "Name": "Delete orphaned tags",
+      "Type": "boolean",
+      "Type2": "boolean",
+      "Value": "false",
+      "Description": "Off: list them only. On: delete them (one Undo reverses it)."
+    },
+    {
+      "Id": "a381be4889f95140898447249fb99f90",
+      "Name": "Save the report to",
+      "Type": "selection",
+      "Type2": "dropdownSelection",
+      "Value": "Desktop",
+      "Description": "Where the report workbook goes when any orphaned tags are found. The model's folder is the Desktop for a cloud model.",
+      "SelectedIndex": 0
+    }
+  ],
+  "Outputs": [
+    {
+      "Id": "aa16ec9786da5063ad6610d58aeb3850",
+      "Name": "Result",
+      "Type": "unknown",
+      "InitialValue": "",
+      "Description": "Visualizes a node's output"
+    }
+  ],
+  "Nodes": [
+    {
+      "ConcreteType": "CoreNodeModels.Input.BoolSelector, CoreNodeModels",
+      "Id": "c302c101dcc95bb980c0746c101c04a9",
+      "NodeType": "BooleanInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "58be0cf6a87256a6b9d127aea8dd44cd",
+          "Name": "",
+          "Description": "Boolean",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Enables selection between True and False",
+      "InputValue": false
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.CustomSelection, CoreNodeModels",
+      "IsVisibleDropDownTextBlock": true,
+      "SerializedItems": [
+        {
+          "Name": "Desktop",
+          "Item": "desktop"
+        },
+        {
+          "Name": "Documents",
+          "Item": "documents"
+        },
+        {
+          "Name": "The model's folder",
+          "Item": "model"
+        }
+      ],
+      "SelectedIndex": 0,
+      "SelectedString": "Desktop",
+      "Id": "a381be4889f95140898447249fb99f90",
+      "NodeType": "ExtensionNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "00a3e95fa5bb54e8bd0ffafe87480db2",
+          "Name": "Value",
+          "Description": "The selected Value",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "A dropdown menu with customizable values."
+    },
+    {
+      "ConcreteType": "PythonNodeModels.PythonNode, PythonNodeModels",
+      "Code": "\"\"\"\r\nOrphaned Tag Cleaner  |  aoarchi  |  Revit 2025+ / Dynamo 3.3+ (CPython3, PythonNet3-ready)\r\n\r\nFinds tags whose element in a linked model no longer exists (Revit marks them orphaned): door, window and other tags,\r\nand room, area and space tags. Lists them by view, and deletes them only when Delete is switched on.\r\n\r\nTags of an unloaded link look orphaned while it is unloaded, so nothing is deleted while any link is unloaded.\r\n\r\nIN[0] Delete orphaned tags (bool, False)   off: list only\r\nIN[1] Save the report to (dropdown: Desktop, Documents, The model's folder)\r\n\r\nOUT: the result as lines of text. Deleting is one Undo.\r\n\"\"\"\r\n# ---------------------------------------------------------------- aoarchi shared code (lib/head.py)\r\n# Inlined into every graph at build time. Revit 2025+ / Dynamo 3.3+ (CPython3); also valid under PythonNet3.\r\nimport clr\r\nimport os\r\nimport traceback\r\n\r\nclr.AddReference('RevitAPI')\r\nclr.AddReference('RevitAPIUI')\r\nclr.AddReference('RevitServices')\r\nfrom RevitServices.Persistence import DocumentManager\r\nfrom RevitServices.Transactions import TransactionManager\r\nfrom Autodesk.Revit.DB import Transaction, TransactionStatus\r\n\r\ndoc = DocumentManager.Instance.CurrentDBDocument\r\nuiapp = DocumentManager.Instance.CurrentUIApplication\r\nuidoc = uiapp.ActiveUIDocument if uiapp is not None else None\r\n\r\nMM_PER_FOOT = 304.8   # exact: Revit's internal unit is the foot\r\n\r\n\r\nclass InputError(Exception):\r\n    \"\"\"A problem with what the user typed; reported without a traceback.\"\"\"\r\n\r\n\r\ndef mm_to_ft(mm):\r\n    return float(mm) / MM_PER_FOOT\r\n\r\n\r\ndef ft_to_mm(ft):\r\n    return float(ft) * MM_PER_FOOT\r\n\r\n\r\ndef _in(i, default=None):\r\n    \"\"\"IN[i], or the default when the port is missing or empty.\"\"\"\r\n    try:\r\n        v = IN[i]\r\n    except (NameError, IndexError):\r\n        return default\r\n    return default if v is None else v\r\n\r\n\r\ndef as_bool(v, default=False):\r\n    if v is None:\r\n        return default\r\n    if isinstance(v, bool):\r\n        return v\r\n    s = str(v).strip().lower()\r\n    if s in ('true', 'yes', 'y', '1', 'on'):\r\n        return True\r\n    if s in ('false', 'no', 'n', '0', 'off'):\r\n        return False\r\n    return default\r\n\r\n\r\ndef as_text(v, default=''):\r\n    if v is None:\r\n        return default\r\n    s = str(v).strip()\r\n    return s if s else default\r\n\r\n\r\ndef parse_number(text):\r\n    \"\"\"'1,500', ' 1500 ', '1500.0' and 1500 all give 1500.0; '' gives None; anything else raises ValueError.\"\"\"\r\n    if text is None:\r\n        return None\r\n    if isinstance(text, (int, float)) and not isinstance(text, bool):\r\n        return float(text)\r\n    s = str(text).strip().replace(',', '').replace(' ', '')\r\n    if s == '':\r\n        return None\r\n    return float(s)\r\n\r\n\r\ndef as_number(v, name, default=None, minimum=None):\r\n    try:\r\n        n = parse_number(v)\r\n    except ValueError:\r\n        raise InputError(\"'{}' should be a number, not '{}'.\".format(name, v))\r\n    if n is None:\r\n        if default is None:\r\n            raise InputError(\"'{}' is empty.\".format(name))\r\n        n = float(default)\r\n    if minimum is not None and n < minimum:\r\n        raise InputError(\"'{}' should be at least {}.\".format(name, minimum))\r\n    return n\r\n\r\n\r\ndef as_int(v, name, default=None, minimum=None):\r\n    n = as_number(v, name, default, minimum)\r\n    if abs(n - round(n)) > 1e-9:\r\n        raise InputError(\"'{}' should be a whole number, not '{}'.\".format(name, v))\r\n    return int(round(n))\r\n\r\n\r\ndef split_list(text):\r\n    \"\"\"'A, B;C' -> ['A', 'B', 'C'] (commas or semicolons; blanks dropped).\"\"\"\r\n    out = []\r\n    for part in str(text or '').replace(';', ',').split(','):\r\n        part = part.strip()\r\n        if part:\r\n            out.append(part)\r\n    return out\r\n\r\n\r\ndef find_category(name):\r\n    \"\"\"A model category by the name Revit shows (Parking, Rooms...), with suggestions when it is misspelt.\"\"\"\r\n    import difflib\r\n    cats = [c for c in doc.Settings.Categories]\r\n    for c in cats:\r\n        if c.Name.lower() == str(name).strip().lower():\r\n            return c\r\n    close = difflib.get_close_matches(str(name), [c.Name for c in cats], n=3, cutoff=0.5)\r\n    raise InputError(\"There is no category named '{}'{}.\".format(\r\n        name, ' (did you mean {}?)'.format(' or '.join(\"'{}'\".format(c) for c in close)) if close else ''))\r\n\r\n\r\ndef unwrap(v):\r\n    \"\"\"What an input node passed in, as Revit API objects: Dynamo's element wrappers (from a Family Types, Levels,\r\n    Sheets or Views dropdown) become the Revit element, lists item by item; anything else is unchanged.\"\"\"\r\n    if v is None:\r\n        return None\r\n    if isinstance(v, (list, tuple)):\r\n        return [unwrap(x) for x in v]\r\n    try:\r\n        return UnwrapElement(v)   # Dynamo for Revit puts this in every Python node's globals\r\n    except Exception:\r\n        pass\r\n    inner = getattr(v, 'InternalElement', None)\r\n    return inner if inner is not None else v\r\n\r\n\r\ndef picked(v):\r\n    \"\"\"A dropdown's pick as a Revit element; None when nothing is picked (a dropdown whose saved name is not in this\r\n    project) or the text is blank.\"\"\"\r\n    v = unwrap(v)\r\n    if isinstance(v, (list, tuple)):\r\n        v = v[0] if v else None\r\n    if isinstance(v, str) and not v.strip():\r\n        return None\r\n    return v\r\n\r\n\r\ndef category_of(v):\r\n    \"\"\"The category picked in a Categories dropdown (Dynamo passes its own Category, carrying the id) or typed by\r\n    name, as Revit's Category; None when nothing is picked.\"\"\"\r\n    v = picked(v)\r\n    if v is None:\r\n        return None\r\n    if isinstance(v, str):\r\n        return find_category(v)\r\n    cid = getattr(v, 'Id', None)\r\n    if hasattr(cid, 'Value') or hasattr(cid, 'IntegerValue'):\r\n        return v   # already Revit's Category\r\n    try:\r\n        want = int(cid)\r\n    except Exception:\r\n        return find_category(str(getattr(v, 'Name', v)))\r\n    for c in doc.Settings.Categories:\r\n        if id_value(c.Id) == want:\r\n            return c\r\n    raise InputError(\"'{}' is not a category of elements this graph can use: pick a main category, such as Parking \"\r\n                     \"or Rooms.\".format(getattr(v, 'Name', want)))\r\n\r\n\r\ndef choice_of(v, allowed, default):\r\n    \"\"\"A Custom Selection's value (or the same word typed), one of allowed.\"\"\"\r\n    s = as_text(v, default).lower()\r\n    if s not in allowed:\r\n        raise InputError(\"'{}' is not one of the choices ({}).\".format(v, ', '.join(allowed)))\r\n    return s\r\n\r\n\r\ndef id_value(eid):\r\n    \"\"\"An ElementId as a Python int (ElementId.Value since Revit 2024; the older property only as a fallback).\"\"\"\r\n    try:\r\n        return int(eid.Value)\r\n    except AttributeError:\r\n        return int(getattr(eid, 'IntegerValue'))\r\n\r\n\r\ndef elem_name(e):\r\n    \"\"\"An element's name. Some element types hide Name from Python, so fall back to the property itself and then to\r\n    the type-name parameter.\"\"\"\r\n    n = None\r\n    try:\r\n        n = e.Name\r\n    except Exception:\r\n        n = None\r\n    if n is None:\r\n        try:\r\n            from Autodesk.Revit.DB import Element as _Element\r\n            n = getattr(_Element, 'Name').__get__(e)\r\n        except Exception:\r\n            n = None\r\n    if n is None:\r\n        try:\r\n            from Autodesk.Revit.DB import BuiltInParameter as _BIP\r\n            n = e.get_Parameter(_BIP.SYMBOL_NAME_PARAM).AsString()\r\n        except Exception:\r\n            n = None\r\n    return '' if n is None else str(n)\r\n\r\n\r\ndef describe(e):\r\n    \"\"\"'Doors 123456 \"M_Single-Flush 0915 x 2134mm\"' style label for reports.\"\"\"\r\n    try:\r\n        cat = e.Category.Name if e.Category is not None else 'Element'\r\n    except Exception:\r\n        cat = 'Element'\r\n    name = elem_name(e)\r\n    return '{} {}{}'.format(cat, id_value(e.Id), ' \"{}\"'.format(name) if name else '')\r\n\r\n\r\ndef is_grouped(e):\r\n    try:\r\n        return e.GroupId is not None and id_value(e.GroupId) != -1\r\n    except Exception:\r\n        return False\r\n\r\n\r\ndef is_pinned(e):\r\n    try:\r\n        return bool(e.Pinned)\r\n    except Exception:\r\n        return False\r\n\r\n\r\ndef not_editable_reason(e):\r\n    \"\"\"Why an element cannot be edited now ('' when it can). In a workshared model, editing an element someone else\r\n    has borrowed, or one changed in central since the last sync, fails the whole transaction, so check first.\"\"\"\r\n    try:\r\n        d = e.Document\r\n        if not d.IsWorkshared:\r\n            return ''\r\n        from Autodesk.Revit.DB import WorksharingUtils, CheckoutStatus, ModelUpdatesStatus\r\n        if WorksharingUtils.GetCheckoutStatus(d, e.Id) == CheckoutStatus.OwnedByOtherUser:\r\n            try:\r\n                owner = WorksharingUtils.GetWorksharingTooltipInfo(d, e.Id).Owner\r\n            except Exception:\r\n                owner = 'another user'\r\n            return 'borrowed by {}'.format(owner)\r\n        if WorksharingUtils.GetModelUpdatesStatus(d, e.Id) in (ModelUpdatesStatus.UpdatedInCentral,\r\n                                                              ModelUpdatesStatus.DeletedInCentral):\r\n            return 'changed in the central model since your last sync (synchronise first)'\r\n    except Exception:\r\n        return ''\r\n    return ''\r\n\r\n\r\ndef param_of(e, key):\r\n    \"\"\"The parameter for a BuiltInParameter or a parameter name (instance first, then type).\"\"\"\r\n    if e is None:\r\n        return None\r\n    if isinstance(key, str):\r\n        p = e.LookupParameter(key)\r\n        if p is None:\r\n            try:\r\n                t = e.Document.GetElement(e.GetTypeId())\r\n                p = t.LookupParameter(key) if t is not None else None\r\n            except Exception:\r\n                p = None\r\n        return p\r\n    return e.get_Parameter(key)\r\n\r\n\r\ndef param_text(e, key):\r\n    \"\"\"A parameter's value as text ('' when missing or empty).\"\"\"\r\n    p = param_of(e, key)\r\n    if p is None or not p.HasValue:\r\n        return ''\r\n    try:\r\n        s = p.AsString()\r\n    except Exception:\r\n        s = None\r\n    if s is None:\r\n        try:\r\n            s = p.AsValueString()\r\n        except Exception:\r\n            s = None\r\n    return '' if s is None else str(s)\r\n\r\n\r\ndef set_text_param(e, key, value):\r\n    \"\"\"Sets a text parameter; raises a readable Exception when it cannot.\"\"\"\r\n    p = param_of(e, key)\r\n    if p is None:\r\n        raise Exception(\"has no parameter '{}'\".format(key))\r\n    if p.IsReadOnly:\r\n        raise Exception(\"its '{}' parameter is read-only\".format(p.Definition.Name))\r\n    if not p.Set(str(value)):\r\n        raise Exception(\"Revit refused the value '{}'\".format(value))\r\n\r\n\r\ndef desktop_folder():\r\n    try:\r\n        from System import Environment\r\n        p = Environment.GetFolderPath(Environment.SpecialFolder.Desktop)\r\n        if p and os.path.isdir(p):\r\n            return str(p)\r\n    except Exception:\r\n        pass\r\n    home = os.path.expanduser('~')\r\n    p = os.path.join(home, 'Desktop')\r\n    return p if os.path.isdir(p) else home\r\n\r\n\r\ndef documents_folder():\r\n    try:\r\n        from System import Environment\r\n        p = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)\r\n        if p and os.path.isdir(p):\r\n            return str(p)\r\n    except Exception:\r\n        pass\r\n    return desktop_folder()\r\n\r\n\r\ndef resolve_input_path(path):\r\n    \"\"\"Paths may be relative to the graph's folder (Dynamo's File Path node resolves those itself).\"\"\"\r\n    p = os.path.expandvars(os.path.expanduser(str(path or '').strip().strip('\"')))\r\n    return os.path.normpath(p) if p else ''\r\n\r\n\r\nclass Report(object):\r\n    \"\"\"The Watch node's result: a one-line summary, then sections of detail.\"\"\"\r\n    LIMIT = 300\r\n\r\n    def __init__(self):\r\n        self.sections = []\r\n        self.summary = ''\r\n\r\n    def section(self, title, lines):\r\n        lines = [str(x) for x in lines]\r\n        if lines:\r\n            self.sections.append((title, lines))\r\n\r\n    def lines(self):\r\n        out = [self.summary]\r\n        for title, lines in self.sections:\r\n            out.append('')\r\n            out.append('{} ({}):'.format(title, len(lines)))\r\n            shown = lines[:self.LIMIT]\r\n            out.extend('  ' + x for x in shown)\r\n            if len(lines) > len(shown):\r\n                out.append('  ... and {} more'.format(len(lines) - len(shown)))\r\n        return out\r\n\r\n\r\nclass RunTransaction(object):\r\n    \"\"\"The whole run as one named transaction, so one Undo reverses it. Rolls back on any error, and always when\r\n    commit is False: a Preview can then do the real work, report exactly what happened, and leave nothing behind.\"\"\"\r\n\r\n    def __init__(self, document, name, commit=True):\r\n        self.doc = document\r\n        self.name = name\r\n        self.commit = commit\r\n        self.t = None\r\n\r\n    def __enter__(self):\r\n        TransactionManager.Instance.ForceCloseTransaction()\r\n        self.t = Transaction(self.doc, self.name)\r\n        self.t.Start()\r\n        return self\r\n\r\n    def __exit__(self, exc_type, exc, tb):\r\n        if exc_type is None and self.commit:\r\n            status = self.t.Commit()\r\n            if status != TransactionStatus.Committed:\r\n                raise Exception('Revit did not commit the changes ({}).'.format(status))\r\n        elif self.t.HasStarted() and not self.t.HasEnded():\r\n            self.t.RollBack()\r\n        return False\r\n\r\n\r\ndef run_graph(body):\r\n    \"\"\"Runs body(report) and returns the Watch lines; input problems and errors become readable lines too.\"\"\"\r\n    report = Report()\r\n    try:\r\n        body(report)\r\n    except InputError as ex:\r\n        report.summary = 'Nothing changed: ' + str(ex)\r\n    except Exception as ex:\r\n        try:\r\n            TransactionManager.Instance.ForceCloseTransaction()\r\n        except Exception:\r\n            pass\r\n        report.summary = 'Nothing changed: the run stopped with an error: {}'.format(ex)\r\n        report.section('Details for a bug report', traceback.format_exc().splitlines())\r\n    return report.lines()\r\n# ---------------------------------------------------------------- end of shared code\r\n# ---------------------------------------------------------------- aoarchi workbook reader and writer (lib/xlsx.py)\r\n# .xlsx files are zip archives of XML, so Python's standard library reads and writes them; Excel need not be installed.\r\nimport zipfile\r\nimport xml.etree.ElementTree as ET\r\nfrom xml.sax.saxutils import escape as _xml_escape\r\n\r\n_X = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'\r\n_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'\r\n_PR = 'http://schemas.openxmlformats.org/package/2006/relationships'\r\n\r\n\r\ndef _col_index(ref):\r\n    \"\"\"'C12' -> 2 (zero-based column).\"\"\"\r\n    n = 0\r\n    for ch in ref:\r\n        if ch.isalpha():\r\n            n = n * 26 + (ord(ch.upper()) - 64)\r\n        else:\r\n            break\r\n    return n - 1\r\n\r\n\r\ndef _col_name(i):\r\n    s = ''\r\n    i += 1\r\n    while i:\r\n        i, r = divmod(i - 1, 26)\r\n        s = chr(65 + r) + s\r\n    return s\r\n\r\n\r\ndef _number_text(v):\r\n    \"\"\"Excel stores 1500 as '1500' or '1500.0'; show whole numbers without the .0.\"\"\"\r\n    try:\r\n        f = float(v)\r\n    except ValueError:\r\n        return v\r\n    if f == int(f) and abs(f) < 1e15:\r\n        return str(int(f))\r\n    return repr(f)\r\n\r\n\r\ndef read_sheet(path, sheet=None):\r\n    \"\"\"Rows of the named (or first) worksheet as lists of text, empty cells as ''. Raises Exception with a plain\r\n    message for a missing file, a .xls or .csv file, or a missing sheet.\"\"\"\r\n    if not path:\r\n        raise Exception('No workbook was given.')\r\n    if not os.path.isfile(path):\r\n        raise Exception('The workbook was not found: {}'.format(path))\r\n    if not path.lower().endswith(('.xlsx', '.xlsm')):\r\n        raise Exception('Save the workbook as an Excel Workbook (.xlsx): {}'.format(os.path.basename(path)))\r\n    ns = {'x': _X}\r\n    try:\r\n        z = zipfile.ZipFile(path, 'r')\r\n    except zipfile.BadZipFile:\r\n        raise Exception('The workbook could not be read (is it open in Excel with unsaved changes, or not .xlsx?): {}'\r\n                        .format(os.path.basename(path)))\r\n    with z:\r\n        names = set(z.namelist())\r\n        shared = []\r\n        if 'xl/sharedStrings.xml' in names:\r\n            root = ET.fromstring(z.read('xl/sharedStrings.xml'))\r\n            for si in root.findall('x:si', ns):\r\n                shared.append(''.join(t.text or '' for t in si.iter('{%s}t' % _X)))\r\n        wb = ET.fromstring(z.read('xl/workbook.xml'))\r\n        rels = ET.fromstring(z.read('xl/_rels/workbook.xml.rels'))\r\n        targets = dict((r.get('Id'), r.get('Target')) for r in rels)\r\n        chosen = None\r\n        available = []\r\n        for s in wb.findall('x:sheets/x:sheet', ns):\r\n            available.append(s.get('name'))\r\n            if chosen is None and (sheet is None or s.get('name', '').strip().lower() == str(sheet).strip().lower()):\r\n                chosen = targets.get(s.get('{%s}id' % _R))\r\n        if chosen is None:\r\n            raise Exception(\"The workbook has no sheet named '{}' (it has: {}).\".format(sheet, ', '.join(available)))\r\n        part = chosen.lstrip('/') if chosen.startswith('/') else 'xl/' + chosen\r\n        root = ET.fromstring(z.read(part))\r\n    rows = []\r\n    for row in root.iter('{%s}row' % _X):\r\n        r = int(row.get('r', len(rows) + 1))\r\n        while len(rows) < r - 1:\r\n            rows.append([])\r\n        values = []\r\n        for c in row.findall('x:c', ns):\r\n            i = _col_index(c.get('r', _col_name(len(values))))\r\n            t = c.get('t', 'n')\r\n            if t == 'inlineStr':\r\n                text = ''.join(x.text or '' for x in c.iter('{%s}t' % _X))\r\n            else:\r\n                v = c.find('x:v', ns)\r\n                raw = v.text if v is not None and v.text is not None else ''\r\n                if t == 's':\r\n                    text = shared[int(raw)] if raw.isdigit() and int(raw) < len(shared) else ''\r\n                elif t == 'b':\r\n                    text = 'TRUE' if raw == '1' else 'FALSE'\r\n                elif t in ('str', 'e'):\r\n                    text = raw\r\n                else:\r\n                    text = _number_text(raw) if raw else ''\r\n            while len(values) < i:\r\n                values.append('')\r\n            values.append(text.strip())\r\n        rows.append(values)\r\n    width = max([len(r) for r in rows] or [0])\r\n    return [r + [''] * (width - len(r)) for r in rows]\r\n\r\n\r\ndef _clean_xml_text(s):\r\n    s = ''.join(ch for ch in str(s) if ch in '\\t\\n\\r' or ord(ch) >= 32)\r\n    return _xml_escape(s)\r\n\r\n\r\ndef _sheet_name(name, used):\r\n    bad = '[]:*?/\\\\'\r\n    base = ''.join('_' if ch in bad else ch for ch in str(name)).strip(\"'\")[:31] or 'Sheet'\r\n    n, k = base, 2\r\n    while n.lower() in used:\r\n        suffix = ' ({})'.format(k)\r\n        n = base[:31 - len(suffix)] + suffix\r\n        k += 1\r\n    used.add(n.lower())\r\n    return n\r\n\r\n\r\ndef write_workbook(path, sheets):\r\n    \"\"\"Writes [(sheet name, header row, rows), ...] as an .xlsx: bold frozen header, filter, sized columns.\r\n    Numbers (int/float) are stored as numbers, everything else as text.\"\"\"\r\n    used = set()\r\n    parts = []\r\n    for idx, (name, header, rows) in enumerate(sheets):\r\n        sname = _sheet_name(name, used)\r\n        table = [list(header)] + [list(r) for r in rows]\r\n        ncols = max([len(r) for r in table] or [1])\r\n        widths = [8] * ncols\r\n        xml_rows = []\r\n        for ri, r in enumerate(table):\r\n            cells = []\r\n            for ci, v in enumerate(r):\r\n                if v is None or v == '':\r\n                    continue\r\n                ref = '{}{}'.format(_col_name(ci), ri + 1)\r\n                style = ' s=\"1\"' if ri == 0 else ''\r\n                if isinstance(v, bool) or not isinstance(v, (int, float)):\r\n                    text = str(v)\r\n                    cells.append('<c r=\"{}\" t=\"inlineStr\"{}><is><t xml:space=\"preserve\">{}</t></is></c>'\r\n                                 .format(ref, style, _clean_xml_text(text)))\r\n                else:\r\n                    text = _number_text(repr(float(v)))\r\n                    cells.append('<c r=\"{}\"{}><v>{}</v></c>'.format(ref, style, text))\r\n                widths[ci] = min(80, max(widths[ci], len(text) + 2))\r\n            xml_rows.append('<row r=\"{}\">{}</row>'.format(ri + 1, ''.join(cells)))\r\n        last = '{}{}'.format(_col_name(ncols - 1), max(1, len(table)))\r\n        cols = ''.join('<col min=\"{0}\" max=\"{0}\" width=\"{1}\" customWidth=\"1\"/>'.format(i + 1, w)\r\n                       for i, w in enumerate(widths))\r\n        sheet_xml = (\r\n            '<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>'\r\n            '<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\">'\r\n            '<dimension ref=\"A1:{last}\"/>'\r\n            '<sheetViews><sheetView workbookViewId=\"0\"{sel}>'\r\n            '<pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/>'\r\n            '<selection pane=\"bottomLeft\" activeCell=\"A2\" sqref=\"A2\"/></sheetView></sheetViews>'\r\n            '<sheetFormatPr defaultRowHeight=\"15\"/><cols>{cols}</cols>'\r\n            '<sheetData>{rows}</sheetData>'\r\n            '<autoFilter ref=\"A1:{last}\"/>'\r\n            '<pageMargins left=\"0.7\" right=\"0.7\" top=\"0.75\" bottom=\"0.75\" header=\"0.3\" footer=\"0.3\"/>'\r\n            '</worksheet>').format(x=_X, r=_R, last=last, cols=cols, rows=''.join(xml_rows),\r\n                                   sel=' tabSelected=\"1\"' if idx == 0 else '')\r\n        parts.append((sname, last, sheet_xml))\r\n\r\n    content_types = (\r\n        '<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>'\r\n        '<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">'\r\n        '<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>'\r\n        '<Default Extension=\"xml\" ContentType=\"application/xml\"/>'\r\n        '<Override PartName=\"/xl/workbook.xml\" '\r\n        'ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>'\r\n        '<Override PartName=\"/xl/styles.xml\" '\r\n        'ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>'\r\n        + ''.join('<Override PartName=\"/xl/worksheets/sheet{}.xml\" '\r\n                  'ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>'\r\n                  .format(i + 1) for i in range(len(parts)))\r\n        + '</Types>')\r\n    root_rels = (\r\n        '<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>'\r\n        '<Relationships xmlns=\"{}\"><Relationship Id=\"rId1\" '\r\n        'Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" '\r\n        'Target=\"xl/workbook.xml\"/></Relationships>').format(_PR)\r\n    workbook = (\r\n        '<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>'\r\n        '<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><bookViews><workbookView activeTab=\"0\"/></bookViews><sheets>{s}</sheets>'\r\n        '<definedNames>{d}</definedNames></workbook>').format(\r\n            x=_X, r=_R,\r\n            s=''.join('<sheet name=\"{}\" sheetId=\"{}\" r:id=\"rId{}\"/>'.format(_clean_xml_text(n), i + 1, i + 1)\r\n                      for i, (n, _, _) in enumerate(parts)),\r\n            d=''.join('<definedName name=\"_xlnm._FilterDatabase\" localSheetId=\"{}\" hidden=\"1\">\\'{}\\'!$A$1:${}${}'\r\n                      '</definedName>'.format(i, _clean_xml_text(n).replace(\"'\", \"''\"),\r\n                                              ''.join(ch for ch in last if ch.isalpha()),\r\n                                              ''.join(ch for ch in last if ch.isdigit()))\r\n                      for i, (n, last, _) in enumerate(parts)))\r\n    wb_rels = (\r\n        '<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"{}\">'.format(_PR)\r\n        + ''.join('<Relationship Id=\"rId{0}\" '\r\n                  'Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" '\r\n                  'Target=\"worksheets/sheet{0}.xml\"/>'.format(i + 1) for i in range(len(parts)))\r\n        + '<Relationship Id=\"rId{}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" '\r\n          'Target=\"styles.xml\"/></Relationships>'.format(len(parts) + 1))\r\n    styles = (\r\n        '<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>'\r\n        '<styleSheet xmlns=\"{}\">'\r\n        '<fonts count=\"2\"><font><sz val=\"11\"/><name val=\"Calibri\"/><family val=\"2\"/></font>'\r\n        '<font><b/><sz val=\"11\"/><name val=\"Calibri\"/><family val=\"2\"/></font></fonts>'\r\n        '<fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill>'\r\n        '</fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'\r\n        '<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>'\r\n        '<cellXfs count=\"2\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>'\r\n        '<xf numFmtId=\"0\" fontId=\"1\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\"/></cellXfs>'\r\n        '<cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>'\r\n        '</styleSheet>').format(_X)\r\n    folder = os.path.dirname(os.path.abspath(path))\r\n    if folder and not os.path.isdir(folder):\r\n        os.makedirs(folder)\r\n    tmp = path + '.tmp'\r\n    with zipfile.ZipFile(tmp, 'w', zipfile.ZIP_DEFLATED) as z:\r\n        z.writestr('[Content_Types].xml', content_types)\r\n        z.writestr('_rels/.rels', root_rels)\r\n        z.writestr('xl/workbook.xml', workbook)\r\n        z.writestr('xl/_rels/workbook.xml.rels', wb_rels)\r\n        z.writestr('xl/styles.xml', styles)\r\n        for i, (_, _, xml) in enumerate(parts):\r\n            z.writestr('xl/worksheets/sheet{}.xml'.format(i + 1), xml)\r\n    if os.path.exists(path):\r\n        os.remove(path)\r\n    os.rename(tmp, path)\r\n    return path\r\n\r\n\r\ndef report_folder(where):\r\n    \"\"\"Where a report goes, from a 'Save the report to' dropdown: desktop (or blank), documents, model (the model\r\n    file's folder; the Desktop for a cloud or unsaved model), or a folder path.\"\"\"\r\n    w = as_text(where)\r\n    key = w.lower()\r\n    if key in ('', 'desktop'):\r\n        return desktop_folder()\r\n    if key == 'documents':\r\n        return documents_folder()\r\n    if key == 'model':\r\n        p = str(getattr(doc, 'PathName', '') or '')\r\n        folder = os.path.dirname(p) if p else ''\r\n        return folder if folder and os.path.isdir(folder) else desktop_folder()\r\n    return resolve_input_path(w)\r\n\r\n\r\ndef report_path(where, label):\r\n    \"\"\"'<folder>/<model> <label> <yyyy-mm-dd hhmm>.xlsx', the folder from report_folder.\"\"\"\r\n    import datetime\r\n    import re\r\n    base = report_folder(where)\r\n    if not os.path.isdir(base):\r\n        raise InputError('The report folder does not exist: {}'.format(base))\r\n    title = re.sub(r'\\.rvt$', '', str(doc.Title or 'model'), flags=re.IGNORECASE)\r\n    title = re.sub(r'[\\\\/:*?\"<>|]+', '_', title).strip() or 'model'\r\n    stamp = datetime.datetime.now().strftime('%Y-%m-%d %H%M')\r\n    return os.path.join(base, '{} {} {}.xlsx'.format(title, label, stamp))\r\n\r\n\r\ndef save_report(report, path, sheets):\r\n    \"\"\"Writes the workbook and says where; a locked or unwritable file is reported, not fatal.\"\"\"\r\n    try:\r\n        write_workbook(path, sheets)\r\n        report.section('Report', [path])\r\n        return path\r\n    except Exception as ex:\r\n        report.section('Report not written', ['{} ({})'.format(path, ex)])\r\n        return None\r\n# ---------------------------------------------------------------- end of workbook code\r\nfrom Autodesk.Revit.DB import FilteredElementCollector, IndependentTag, RevitLinkType, SpatialElementTag\r\n\r\nTRANSACTION = 'aoarchi: Orphaned Tag Cleaner'\r\n\r\n\r\ndef unloaded_links():\r\n    names = []\r\n    for t in FilteredElementCollector(doc).OfClass(RevitLinkType).ToElements():\r\n        try:\r\n            if not RevitLinkType.IsLoaded(doc, t.Id):\r\n                names.append(elem_name(t))\r\n        except Exception:\r\n            pass\r\n    return sorted(names)\r\n\r\n\r\ndef orphaned_tags():\r\n    out = []\r\n    for cls in (IndependentTag, SpatialElementTag):\r\n        for t in FilteredElementCollector(doc).OfClass(cls).ToElements():\r\n            try:\r\n                if t.IsOrphaned:\r\n                    out.append(t)\r\n            except Exception:\r\n                pass\r\n    return out\r\n\r\n\r\ndef main(report):\r\n    delete = as_bool(_in(0), False)\r\n    tags = orphaned_tags()\r\n    if not tags:\r\n        report.summary = 'No orphaned tags.'\r\n        return\r\n    out_path = report_path(_in(1, 'desktop'), 'orphaned tags')\r\n    unloaded = unloaded_links()\r\n\r\n    rows, by_view, deleted, skipped = [], {}, set(), []\r\n    if delete and unloaded:\r\n        report.summary = ('Nothing deleted: {} link(s) are unloaded, and their tags look orphaned while they are. Load '\r\n                          'every link, then run again. {} orphaned tag(s) listed.'.format(len(unloaded), len(tags)))\r\n        report.section('Unloaded links', unloaded)\r\n    elif delete:\r\n        with RunTransaction(doc, TRANSACTION):\r\n            for t in tags:\r\n                why = not_editable_reason(t)\r\n                if why:\r\n                    skipped.append('{}: {}'.format(describe(t), why))\r\n                    continue\r\n                if is_grouped(t):\r\n                    skipped.append('{}: in a detail group'.format(describe(t)))\r\n                    continue\r\n                try:\r\n                    doc.Delete(t.Id)\r\n                    deleted.add(id_value(t.Id))\r\n                except Exception as ex:\r\n                    skipped.append('{}: {}'.format(describe(t), ex))\r\n\r\n    for t in tags:\r\n        view = doc.GetElement(t.OwnerViewId)\r\n        vname = elem_name(view) if view is not None else '(no view)'\r\n        tag_type = doc.GetElement(t.GetTypeId())\r\n        cat = t.Category.Name if t.Category is not None else 'Tag'\r\n        status = 'deleted' if id_value(t.Id) in deleted else 'listed'\r\n        rows.append((vname, cat, elem_name(tag_type) if tag_type is not None else '', id_value(t.Id), status))\r\n        by_view.setdefault(vname, []).append(cat)\r\n    rows.sort()\r\n    if not (delete and unloaded):\r\n        report.summary = '{} orphaned tag(s) in {} view(s): {}.'.format(\r\n            len(tags), len(by_view), '{} deleted, {} skipped'.format(len(deleted), len(skipped)) if delete\r\n            else 'listed only (switch on Delete to remove them)')\r\n    save_report(report, out_path, [('Orphaned tags', ['View', 'Category', 'Tag type', 'Tag id', 'Status'], rows)])\r\n    report.section('By view', ['{}: {} ({})'.format(v, len(c), ', '.join(sorted(set(c))))\r\n                               for v, c in sorted(by_view.items())])\r\n    report.section('Skipped', skipped)\r\n\r\n\r\n# ---- run ----\r\nOUT = run_graph(main)\r\n",
+      "Engine": "CPython3",
+      "VariableInputPorts": true,
+      "Id": "f4c01348510a522190e8cb13188a25b9",
+      "NodeType": "PythonScriptNode",
+      "Inputs": [
+        {
+          "Id": "1ded13b6907559a3b82ed1f4b8229af9",
+          "Name": "IN[0]",
+          "Description": "Input #0",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "0fac5c20d465521dab538c6147d823c1",
+          "Name": "IN[1]",
+          "Description": "Input #1",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Outputs": [
+        {
+          "Id": "c8c3b7595903580b945b9c999b4d24ab",
+          "Name": "OUT",
+          "Description": "Result of the python script",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Runs an embedded Python script."
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Watch, CoreNodeModels",
+      "WatchWidth": 720.0,
+      "WatchHeight": 520.0,
+      "Id": "aa16ec9786da5063ad6610d58aeb3850",
+      "NodeType": "ExtensionNode",
+      "Inputs": [
+        {
+          "Id": "9508371f78b654b688301067baf51efb",
+          "Name": "",
+          "Description": "Node to show output from",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Outputs": [
+        {
+          "Id": "239108c07910538084c62dc0bd98f79e",
+          "Name": "",
+          "Description": "Node output",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Visualizes a node's output"
+    }
+  ],
+  "Connectors": [
+    {
+      "Start": "58be0cf6a87256a6b9d127aea8dd44cd",
+      "End": "1ded13b6907559a3b82ed1f4b8229af9",
+      "Id": "4ab2a982c8ac515aba160bcf2c125bdd",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "00a3e95fa5bb54e8bd0ffafe87480db2",
+      "End": "0fac5c20d465521dab538c6147d823c1",
+      "Id": "8b44148918c6587688c937bea04fe95d",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "c8c3b7595903580b945b9c999b4d24ab",
+      "End": "9508371f78b654b688301067baf51efb",
+      "Id": "71c8a16c7c815e9c9d9232c670c6c325",
+      "IsHidden": "False"
+    }
+  ],
+  "Dependencies": [],
+  "NodeLibraryDependencies": [],
+  "EnableLegacyPolyCurveBehavior": true,
+  "Thumbnail": "",
+  "GraphDocumentationURL": null,
+  "ExtensionWorkspaceData": [
+    {
+      "ExtensionGuid": "28992e1d-abb9-417f-8b1b-05e053bee670",
+      "Name": "Properties",
+      "Version": "3.3",
+      "Data": {}
+    },
+    {
+      "ExtensionGuid": "DFBD9CC0-DB40-457A-939E-8C8555555A9D",
+      "Name": "Generative Design",
+      "Version": "8.2",
+      "Data": {}
+    }
+  ],
+  "Author": "Angus O (aoarchi)",
+  "Linting": {
+    "activeLinter": "None",
+    "activeLinterId": "7b75fb44-43fd-4631-a878-29f4d5d8399a",
+    "warningCount": 0,
+    "errorCount": 0
+  },
+  "Bindings": [],
+  "View": {
+    "Dynamo": {
+      "ScaleFactor": 1.0,
+      "HasRunWithoutCrash": true,
+      "IsVisibleInDynamoLibrary": true,
+      "Version": "3.3.0.6316",
+      "RunType": "Manual",
+      "RunPeriod": "1000"
+    },
+    "Camera": {
+      "Name": "_Background Preview",
+      "EyeX": -17.0,
+      "EyeY": 24.0,
+      "EyeZ": 50.0,
+      "LookX": 12.0,
+      "LookY": -13.0,
+      "LookZ": -58.0,
+      "UpX": 0.0,
+      "UpY": 1.0,
+      "UpZ": 0.0
+    },
+    "ConnectorPins": [],
+    "NodeViews": [
+      {
+        "Id": "c302c101dcc95bb980c0746c101c04a9",
+        "Name": "Delete orphaned tags",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 0.0
+      },
+      {
+        "Id": "a381be4889f95140898447249fb99f90",
+        "Name": "Save the report to",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 130.0
+      },
+      {
+        "Id": "f4c01348510a522190e8cb13188a25b9",
+        "Name": "Orphaned Tag Cleaner",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 520.0,
+        "Y": 65.0
+      },
+      {
+        "Id": "aa16ec9786da5063ad6610d58aeb3850",
+        "Name": "Result",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": true,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 900.0,
+        "Y": 65.0
+      }
+    ],
+    "Annotations": [],
+    "X": 60.0,
+    "Y": 120.0,
+    "Zoom": 0.75
+  }
+}

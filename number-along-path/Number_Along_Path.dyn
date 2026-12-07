@@ -1,0 +1,914 @@
+{
+  "Uuid": "0690cee3-7098-5f3e-b248-19a94e3c5fe0",
+  "IsCustomNode": false,
+  "Description": "Numbers rooms, areas, parking or any category in the order they fall along a line you select (prefix, start, digits, step and suffix), and can tag them in the active view. Select the path line(s) in Revit, then run.",
+  "Name": "Number_Along_Path",
+  "ElementResolver": {
+    "ResolutionMap": {}
+  },
+  "Inputs": [
+    {
+      "Id": "110ae7ffc91c573ba1b5d2c4ed8cbcf1",
+      "Name": "Category",
+      "Type": "selection",
+      "Type2": "dropdownSelection",
+      "Value": "OST_Parking",
+      "Description": "What to number: Parking, Rooms, Areas, Generic Models, Specialty Equipment...",
+      "SelectedIndex": -1
+    },
+    {
+      "Id": "f5966ac64cf851e7a793afcb76b710bb",
+      "Name": "Parameter",
+      "Type": "string",
+      "Type2": "string",
+      "Value": "",
+      "Description": "Blank: Number for rooms and areas, Mark for everything else. Or a text parameter's name."
+    },
+    {
+      "Id": "389c236424cd5b069094c3731ab5971b",
+      "Name": "Prefix",
+      "Type": "string",
+      "Type2": "string",
+      "Value": "B1-",
+      "Description": "Text before the number."
+    },
+    {
+      "Id": "13d425c6355f5e20b661eca842ee31b2",
+      "Name": "Start number",
+      "Type": "number",
+      "Type2": "number",
+      "Value": "1",
+      "NumberType": "Double",
+      "Description": "The first number."
+    },
+    {
+      "Id": "4d5349fd7ad95c9cb31b548118a60980",
+      "Name": "Digits",
+      "Type": "number",
+      "Type2": "number",
+      "Value": "3",
+      "NumberType": "Double",
+      "Description": "Pad with zeros to this many digits (3: 001). 0: no padding."
+    },
+    {
+      "Id": "a9873a4040ca577d997c88d57128526f",
+      "Name": "Step",
+      "Type": "number",
+      "Type2": "number",
+      "Value": "1",
+      "NumberType": "Double",
+      "Description": "Added for each next element (2 for odd or even numbers)."
+    },
+    {
+      "Id": "f5c2a53234b35f36836c27d9502d7711",
+      "Name": "Suffix",
+      "Type": "string",
+      "Type2": "string",
+      "Value": "",
+      "Description": "Text after the number."
+    },
+    {
+      "Id": "74771c6c56e2518b80e2c7ea4ae6ce80",
+      "Name": "Search distance (mm)",
+      "Type": "number",
+      "Type2": "number",
+      "Value": "4000",
+      "NumberType": "Double",
+      "Description": "Elements whose point is within this distance of the path are numbered."
+    },
+    {
+      "Id": "90a5e7b424995592abef61b72f40edf7",
+      "Name": "One side first",
+      "Type": "boolean",
+      "Type2": "boolean",
+      "Value": "false",
+      "Description": "On: the left side of the path first, then the right. Off: zigzag in the order they fall along the path."
+    },
+    {
+      "Id": "19bf8b21e7c556158160c4127338f16a",
+      "Name": "Reverse direction",
+      "Type": "boolean",
+      "Type2": "boolean",
+      "Value": "false",
+      "Description": "On: start from the other end of the path."
+    },
+    {
+      "Id": "612ae3b2d94e5ac8870dbc9e4236b124",
+      "Name": "Active view's level only",
+      "Type": "boolean",
+      "Type2": "boolean",
+      "Value": "true",
+      "Description": "On: only elements on the level of the plan view you are in."
+    },
+    {
+      "Id": "46f286e1056455348386e634c5b2a155",
+      "Name": "Tag them in this view",
+      "Type": "boolean",
+      "Type2": "boolean",
+      "Value": "false",
+      "Description": "On: each numbered element shown in the active view with no tag there gets one, of the tag type below."
+    },
+    {
+      "Id": "d5ae8d3ddca155eab14b7928a98b3748",
+      "Name": "Tag type",
+      "Type": "selection",
+      "Type2": "dropdownSelection",
+      "Value": "",
+      "Description": "The tag family and type to place: a Parking Tags type for parking, Room Tags for rooms, or a multi-category tag.",
+      "SelectedIndex": -1
+    },
+    {
+      "Id": "474c8fbf4b4d51539de303cdecc15660",
+      "Name": "Preview only",
+      "Type": "boolean",
+      "Type2": "boolean",
+      "Value": "false",
+      "Description": "On: report the numbers (and tags) it would give and change nothing."
+    }
+  ],
+  "Outputs": [
+    {
+      "Id": "8b2a1372541b555e99008442c0876d7e",
+      "Name": "Result",
+      "Type": "unknown",
+      "InitialValue": "",
+      "Description": "Visualizes a node's output"
+    }
+  ],
+  "Nodes": [
+    {
+      "ConcreteType": "DSRevitNodesUI.Categories, DSRevitNodesUI",
+      "SelectedIndex": -1,
+      "SelectedString": "OST_Parking",
+      "Id": "110ae7ffc91c573ba1b5d2c4ed8cbcf1",
+      "NodeType": "ExtensionNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "e98c70ecbffc5e79a60f354e962137f1",
+          "Name": "Category",
+          "Description": "The selected Category.",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "All built-in categories."
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.StringInput, CoreNodeModels",
+      "Id": "f5966ac64cf851e7a793afcb76b710bb",
+      "NodeType": "StringInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "0ec82f5404345bb294577584f4faf7f3",
+          "Name": "",
+          "Description": "String",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Creates a string",
+      "InputValue": ""
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.StringInput, CoreNodeModels",
+      "Id": "389c236424cd5b069094c3731ab5971b",
+      "NodeType": "StringInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "52af9bfd37585693b4cd5f9a527ed981",
+          "Name": "",
+          "Description": "String",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Creates a string",
+      "InputValue": "B1-"
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.DoubleInput, CoreNodeModels",
+      "NodeType": "NumberInputNode",
+      "NumberType": "Double",
+      "InputValue": 1.0,
+      "Id": "13d425c6355f5e20b661eca842ee31b2",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "29772322c9c159ae968164b9a2225e1f",
+          "Name": "",
+          "Description": "Double",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Creates a number."
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.DoubleInput, CoreNodeModels",
+      "NodeType": "NumberInputNode",
+      "NumberType": "Double",
+      "InputValue": 3.0,
+      "Id": "4d5349fd7ad95c9cb31b548118a60980",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "7e1dbc3296d55151a5b7669a7380d327",
+          "Name": "",
+          "Description": "Double",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Creates a number."
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.DoubleInput, CoreNodeModels",
+      "NodeType": "NumberInputNode",
+      "NumberType": "Double",
+      "InputValue": 1.0,
+      "Id": "a9873a4040ca577d997c88d57128526f",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "e17184c2e35e5274a72073705f1e98e8",
+          "Name": "",
+          "Description": "Double",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Creates a number."
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.StringInput, CoreNodeModels",
+      "Id": "f5c2a53234b35f36836c27d9502d7711",
+      "NodeType": "StringInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "e8bc8d6551405d91b46cb08ba2f81491",
+          "Name": "",
+          "Description": "String",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Creates a string",
+      "InputValue": ""
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.DoubleInput, CoreNodeModels",
+      "NodeType": "NumberInputNode",
+      "NumberType": "Double",
+      "InputValue": 4000.0,
+      "Id": "74771c6c56e2518b80e2c7ea4ae6ce80",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "46a7098387e751b4b6ef48f973fd0534",
+          "Name": "",
+          "Description": "Double",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Creates a number."
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.BoolSelector, CoreNodeModels",
+      "Id": "90a5e7b424995592abef61b72f40edf7",
+      "NodeType": "BooleanInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "4b212ca6d7ed59888fa7255ebbd760c1",
+          "Name": "",
+          "Description": "Boolean",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Enables selection between True and False",
+      "InputValue": false
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.BoolSelector, CoreNodeModels",
+      "Id": "19bf8b21e7c556158160c4127338f16a",
+      "NodeType": "BooleanInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "0f55e1ea1ef65f77a7cf59c35c8f792c",
+          "Name": "",
+          "Description": "Boolean",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Enables selection between True and False",
+      "InputValue": false
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.BoolSelector, CoreNodeModels",
+      "Id": "612ae3b2d94e5ac8870dbc9e4236b124",
+      "NodeType": "BooleanInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "eb905ce8742e5b208896573d7af3244f",
+          "Name": "",
+          "Description": "Boolean",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Enables selection between True and False",
+      "InputValue": true
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.BoolSelector, CoreNodeModels",
+      "Id": "46f286e1056455348386e634c5b2a155",
+      "NodeType": "BooleanInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "60ed5ea8a4025dc891e0f81e883e3044",
+          "Name": "",
+          "Description": "Boolean",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Enables selection between True and False",
+      "InputValue": false
+    },
+    {
+      "ConcreteType": "DSRevitNodesUI.FamilyTypes, DSRevitNodesUI",
+      "SelectedIndex": -1,
+      "SelectedString": "",
+      "Id": "d5ae8d3ddca155eab14b7928a98b3748",
+      "NodeType": "ExtensionNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "dd763ff5774f55bc8209dffd2f4e4840",
+          "Name": "Family Type",
+          "Description": "The selected Family Type",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "All family types available in the document."
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Input.BoolSelector, CoreNodeModels",
+      "Id": "474c8fbf4b4d51539de303cdecc15660",
+      "NodeType": "BooleanInputNode",
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Id": "2b52257a655b5a1cafc9785e969bdcf8",
+          "Name": "",
+          "Description": "Boolean",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Enables selection between True and False",
+      "InputValue": false
+    },
+    {
+      "ConcreteType": "PythonNodeModels.PythonNode, PythonNodeModels",
+      "Code": "\"\"\"\r\nNumber Along a Path  |  aoarchi  |  Revit 2025+ / Dynamo 3.3+ (CPython3, PythonNet3-ready)\r\n\r\nNumbers elements of one category in the order they fall along a line: car spaces down an aisle, storage cages, rooms\r\nalong a corridor, apartments around a core. Select the path first (one line, a spline, or several lines joined end to\r\nend, model or detail lines), then run. Optionally tags each numbered element in the active view.\r\n\r\nIN[0]  Category (Categories dropdown, Parking)   what to number: Parking, Rooms, Areas, Generic Models...\r\nIN[1]  Parameter (text, blank)        blank: Number for rooms and areas, Mark otherwise; or a text parameter's name\r\nIN[2]  Prefix   IN[3] Start number   IN[4] Digits   IN[5] Step   IN[6] Suffix      (numbers are Number inputs)\r\nIN[7]  Search distance (mm)           elements whose point is this close to the path are numbered\r\nIN[8]  One side first (bool, False)   left side of the path first, then the right; off: zigzag along the path\r\nIN[9]  Reverse direction (bool, False)\r\nIN[10] Active view's level only (bool, True)\r\nIN[11] Tag them in this view (bool, False)   each numbered element shown in the active view with no tag there gets one\r\nIN[12] Tag type (Family Types dropdown)       the tag family and type for IN[11]\r\nIN[13] Preview only (bool, False)\r\n\r\nThe path runs from the start of the line drawn first (or of the one line). OUT: the result as lines of text.\r\nOne run (numbers and tags) is one Undo.\r\n\"\"\"\r\n# ---------------------------------------------------------------- aoarchi shared code (lib/head.py)\r\n# Inlined into every graph at build time. Revit 2025+ / Dynamo 3.3+ (CPython3); also valid under PythonNet3.\r\nimport clr\r\nimport os\r\nimport traceback\r\n\r\nclr.AddReference('RevitAPI')\r\nclr.AddReference('RevitAPIUI')\r\nclr.AddReference('RevitServices')\r\nfrom RevitServices.Persistence import DocumentManager\r\nfrom RevitServices.Transactions import TransactionManager\r\nfrom Autodesk.Revit.DB import Transaction, TransactionStatus\r\n\r\ndoc = DocumentManager.Instance.CurrentDBDocument\r\nuiapp = DocumentManager.Instance.CurrentUIApplication\r\nuidoc = uiapp.ActiveUIDocument if uiapp is not None else None\r\n\r\nMM_PER_FOOT = 304.8   # exact: Revit's internal unit is the foot\r\n\r\n\r\nclass InputError(Exception):\r\n    \"\"\"A problem with what the user typed; reported without a traceback.\"\"\"\r\n\r\n\r\ndef mm_to_ft(mm):\r\n    return float(mm) / MM_PER_FOOT\r\n\r\n\r\ndef ft_to_mm(ft):\r\n    return float(ft) * MM_PER_FOOT\r\n\r\n\r\ndef _in(i, default=None):\r\n    \"\"\"IN[i], or the default when the port is missing or empty.\"\"\"\r\n    try:\r\n        v = IN[i]\r\n    except (NameError, IndexError):\r\n        return default\r\n    return default if v is None else v\r\n\r\n\r\ndef as_bool(v, default=False):\r\n    if v is None:\r\n        return default\r\n    if isinstance(v, bool):\r\n        return v\r\n    s = str(v).strip().lower()\r\n    if s in ('true', 'yes', 'y', '1', 'on'):\r\n        return True\r\n    if s in ('false', 'no', 'n', '0', 'off'):\r\n        return False\r\n    return default\r\n\r\n\r\ndef as_text(v, default=''):\r\n    if v is None:\r\n        return default\r\n    s = str(v).strip()\r\n    return s if s else default\r\n\r\n\r\ndef parse_number(text):\r\n    \"\"\"'1,500', ' 1500 ', '1500.0' and 1500 all give 1500.0; '' gives None; anything else raises ValueError.\"\"\"\r\n    if text is None:\r\n        return None\r\n    if isinstance(text, (int, float)) and not isinstance(text, bool):\r\n        return float(text)\r\n    s = str(text).strip().replace(',', '').replace(' ', '')\r\n    if s == '':\r\n        return None\r\n    return float(s)\r\n\r\n\r\ndef as_number(v, name, default=None, minimum=None):\r\n    try:\r\n        n = parse_number(v)\r\n    except ValueError:\r\n        raise InputError(\"'{}' should be a number, not '{}'.\".format(name, v))\r\n    if n is None:\r\n        if default is None:\r\n            raise InputError(\"'{}' is empty.\".format(name))\r\n        n = float(default)\r\n    if minimum is not None and n < minimum:\r\n        raise InputError(\"'{}' should be at least {}.\".format(name, minimum))\r\n    return n\r\n\r\n\r\ndef as_int(v, name, default=None, minimum=None):\r\n    n = as_number(v, name, default, minimum)\r\n    if abs(n - round(n)) > 1e-9:\r\n        raise InputError(\"'{}' should be a whole number, not '{}'.\".format(name, v))\r\n    return int(round(n))\r\n\r\n\r\ndef split_list(text):\r\n    \"\"\"'A, B;C' -> ['A', 'B', 'C'] (commas or semicolons; blanks dropped).\"\"\"\r\n    out = []\r\n    for part in str(text or '').replace(';', ',').split(','):\r\n        part = part.strip()\r\n        if part:\r\n            out.append(part)\r\n    return out\r\n\r\n\r\ndef find_category(name):\r\n    \"\"\"A model category by the name Revit shows (Parking, Rooms...), with suggestions when it is misspelt.\"\"\"\r\n    import difflib\r\n    cats = [c for c in doc.Settings.Categories]\r\n    for c in cats:\r\n        if c.Name.lower() == str(name).strip().lower():\r\n            return c\r\n    close = difflib.get_close_matches(str(name), [c.Name for c in cats], n=3, cutoff=0.5)\r\n    raise InputError(\"There is no category named '{}'{}.\".format(\r\n        name, ' (did you mean {}?)'.format(' or '.join(\"'{}'\".format(c) for c in close)) if close else ''))\r\n\r\n\r\ndef unwrap(v):\r\n    \"\"\"What an input node passed in, as Revit API objects: Dynamo's element wrappers (from a Family Types, Levels,\r\n    Sheets or Views dropdown) become the Revit element, lists item by item; anything else is unchanged.\"\"\"\r\n    if v is None:\r\n        return None\r\n    if isinstance(v, (list, tuple)):\r\n        return [unwrap(x) for x in v]\r\n    try:\r\n        return UnwrapElement(v)   # Dynamo for Revit puts this in every Python node's globals\r\n    except Exception:\r\n        pass\r\n    inner = getattr(v, 'InternalElement', None)\r\n    return inner if inner is not None else v\r\n\r\n\r\ndef picked(v):\r\n    \"\"\"A dropdown's pick as a Revit element; None when nothing is picked (a dropdown whose saved name is not in this\r\n    project) or the text is blank.\"\"\"\r\n    v = unwrap(v)\r\n    if isinstance(v, (list, tuple)):\r\n        v = v[0] if v else None\r\n    if isinstance(v, str) and not v.strip():\r\n        return None\r\n    return v\r\n\r\n\r\ndef category_of(v):\r\n    \"\"\"The category picked in a Categories dropdown (Dynamo passes its own Category, carrying the id) or typed by\r\n    name, as Revit's Category; None when nothing is picked.\"\"\"\r\n    v = picked(v)\r\n    if v is None:\r\n        return None\r\n    if isinstance(v, str):\r\n        return find_category(v)\r\n    cid = getattr(v, 'Id', None)\r\n    if hasattr(cid, 'Value') or hasattr(cid, 'IntegerValue'):\r\n        return v   # already Revit's Category\r\n    try:\r\n        want = int(cid)\r\n    except Exception:\r\n        return find_category(str(getattr(v, 'Name', v)))\r\n    for c in doc.Settings.Categories:\r\n        if id_value(c.Id) == want:\r\n            return c\r\n    raise InputError(\"'{}' is not a category of elements this graph can use: pick a main category, such as Parking \"\r\n                     \"or Rooms.\".format(getattr(v, 'Name', want)))\r\n\r\n\r\ndef choice_of(v, allowed, default):\r\n    \"\"\"A Custom Selection's value (or the same word typed), one of allowed.\"\"\"\r\n    s = as_text(v, default).lower()\r\n    if s not in allowed:\r\n        raise InputError(\"'{}' is not one of the choices ({}).\".format(v, ', '.join(allowed)))\r\n    return s\r\n\r\n\r\ndef id_value(eid):\r\n    \"\"\"An ElementId as a Python int (ElementId.Value since Revit 2024; the older property only as a fallback).\"\"\"\r\n    try:\r\n        return int(eid.Value)\r\n    except AttributeError:\r\n        return int(getattr(eid, 'IntegerValue'))\r\n\r\n\r\ndef elem_name(e):\r\n    \"\"\"An element's name. Some element types hide Name from Python, so fall back to the property itself and then to\r\n    the type-name parameter.\"\"\"\r\n    n = None\r\n    try:\r\n        n = e.Name\r\n    except Exception:\r\n        n = None\r\n    if n is None:\r\n        try:\r\n            from Autodesk.Revit.DB import Element as _Element\r\n            n = getattr(_Element, 'Name').__get__(e)\r\n        except Exception:\r\n            n = None\r\n    if n is None:\r\n        try:\r\n            from Autodesk.Revit.DB import BuiltInParameter as _BIP\r\n            n = e.get_Parameter(_BIP.SYMBOL_NAME_PARAM).AsString()\r\n        except Exception:\r\n            n = None\r\n    return '' if n is None else str(n)\r\n\r\n\r\ndef describe(e):\r\n    \"\"\"'Doors 123456 \"M_Single-Flush 0915 x 2134mm\"' style label for reports.\"\"\"\r\n    try:\r\n        cat = e.Category.Name if e.Category is not None else 'Element'\r\n    except Exception:\r\n        cat = 'Element'\r\n    name = elem_name(e)\r\n    return '{} {}{}'.format(cat, id_value(e.Id), ' \"{}\"'.format(name) if name else '')\r\n\r\n\r\ndef is_grouped(e):\r\n    try:\r\n        return e.GroupId is not None and id_value(e.GroupId) != -1\r\n    except Exception:\r\n        return False\r\n\r\n\r\ndef is_pinned(e):\r\n    try:\r\n        return bool(e.Pinned)\r\n    except Exception:\r\n        return False\r\n\r\n\r\ndef not_editable_reason(e):\r\n    \"\"\"Why an element cannot be edited now ('' when it can). In a workshared model, editing an element someone else\r\n    has borrowed, or one changed in central since the last sync, fails the whole transaction, so check first.\"\"\"\r\n    try:\r\n        d = e.Document\r\n        if not d.IsWorkshared:\r\n            return ''\r\n        from Autodesk.Revit.DB import WorksharingUtils, CheckoutStatus, ModelUpdatesStatus\r\n        if WorksharingUtils.GetCheckoutStatus(d, e.Id) == CheckoutStatus.OwnedByOtherUser:\r\n            try:\r\n                owner = WorksharingUtils.GetWorksharingTooltipInfo(d, e.Id).Owner\r\n            except Exception:\r\n                owner = 'another user'\r\n            return 'borrowed by {}'.format(owner)\r\n        if WorksharingUtils.GetModelUpdatesStatus(d, e.Id) in (ModelUpdatesStatus.UpdatedInCentral,\r\n                                                              ModelUpdatesStatus.DeletedInCentral):\r\n            return 'changed in the central model since your last sync (synchronise first)'\r\n    except Exception:\r\n        return ''\r\n    return ''\r\n\r\n\r\ndef param_of(e, key):\r\n    \"\"\"The parameter for a BuiltInParameter or a parameter name (instance first, then type).\"\"\"\r\n    if e is None:\r\n        return None\r\n    if isinstance(key, str):\r\n        p = e.LookupParameter(key)\r\n        if p is None:\r\n            try:\r\n                t = e.Document.GetElement(e.GetTypeId())\r\n                p = t.LookupParameter(key) if t is not None else None\r\n            except Exception:\r\n                p = None\r\n        return p\r\n    return e.get_Parameter(key)\r\n\r\n\r\ndef param_text(e, key):\r\n    \"\"\"A parameter's value as text ('' when missing or empty).\"\"\"\r\n    p = param_of(e, key)\r\n    if p is None or not p.HasValue:\r\n        return ''\r\n    try:\r\n        s = p.AsString()\r\n    except Exception:\r\n        s = None\r\n    if s is None:\r\n        try:\r\n            s = p.AsValueString()\r\n        except Exception:\r\n            s = None\r\n    return '' if s is None else str(s)\r\n\r\n\r\ndef set_text_param(e, key, value):\r\n    \"\"\"Sets a text parameter; raises a readable Exception when it cannot.\"\"\"\r\n    p = param_of(e, key)\r\n    if p is None:\r\n        raise Exception(\"has no parameter '{}'\".format(key))\r\n    if p.IsReadOnly:\r\n        raise Exception(\"its '{}' parameter is read-only\".format(p.Definition.Name))\r\n    if not p.Set(str(value)):\r\n        raise Exception(\"Revit refused the value '{}'\".format(value))\r\n\r\n\r\ndef desktop_folder():\r\n    try:\r\n        from System import Environment\r\n        p = Environment.GetFolderPath(Environment.SpecialFolder.Desktop)\r\n        if p and os.path.isdir(p):\r\n            return str(p)\r\n    except Exception:\r\n        pass\r\n    home = os.path.expanduser('~')\r\n    p = os.path.join(home, 'Desktop')\r\n    return p if os.path.isdir(p) else home\r\n\r\n\r\ndef documents_folder():\r\n    try:\r\n        from System import Environment\r\n        p = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)\r\n        if p and os.path.isdir(p):\r\n            return str(p)\r\n    except Exception:\r\n        pass\r\n    return desktop_folder()\r\n\r\n\r\ndef resolve_input_path(path):\r\n    \"\"\"Paths may be relative to the graph's folder (Dynamo's File Path node resolves those itself).\"\"\"\r\n    p = os.path.expandvars(os.path.expanduser(str(path or '').strip().strip('\"')))\r\n    return os.path.normpath(p) if p else ''\r\n\r\n\r\nclass Report(object):\r\n    \"\"\"The Watch node's result: a one-line summary, then sections of detail.\"\"\"\r\n    LIMIT = 300\r\n\r\n    def __init__(self):\r\n        self.sections = []\r\n        self.summary = ''\r\n\r\n    def section(self, title, lines):\r\n        lines = [str(x) for x in lines]\r\n        if lines:\r\n            self.sections.append((title, lines))\r\n\r\n    def lines(self):\r\n        out = [self.summary]\r\n        for title, lines in self.sections:\r\n            out.append('')\r\n            out.append('{} ({}):'.format(title, len(lines)))\r\n            shown = lines[:self.LIMIT]\r\n            out.extend('  ' + x for x in shown)\r\n            if len(lines) > len(shown):\r\n                out.append('  ... and {} more'.format(len(lines) - len(shown)))\r\n        return out\r\n\r\n\r\nclass RunTransaction(object):\r\n    \"\"\"The whole run as one named transaction, so one Undo reverses it. Rolls back on any error, and always when\r\n    commit is False: a Preview can then do the real work, report exactly what happened, and leave nothing behind.\"\"\"\r\n\r\n    def __init__(self, document, name, commit=True):\r\n        self.doc = document\r\n        self.name = name\r\n        self.commit = commit\r\n        self.t = None\r\n\r\n    def __enter__(self):\r\n        TransactionManager.Instance.ForceCloseTransaction()\r\n        self.t = Transaction(self.doc, self.name)\r\n        self.t.Start()\r\n        return self\r\n\r\n    def __exit__(self, exc_type, exc, tb):\r\n        if exc_type is None and self.commit:\r\n            status = self.t.Commit()\r\n            if status != TransactionStatus.Committed:\r\n                raise Exception('Revit did not commit the changes ({}).'.format(status))\r\n        elif self.t.HasStarted() and not self.t.HasEnded():\r\n            self.t.RollBack()\r\n        return False\r\n\r\n\r\ndef run_graph(body):\r\n    \"\"\"Runs body(report) and returns the Watch lines; input problems and errors become readable lines too.\"\"\"\r\n    report = Report()\r\n    try:\r\n        body(report)\r\n    except InputError as ex:\r\n        report.summary = 'Nothing changed: ' + str(ex)\r\n    except Exception as ex:\r\n        try:\r\n            TransactionManager.Instance.ForceCloseTransaction()\r\n        except Exception:\r\n            pass\r\n        report.summary = 'Nothing changed: the run stopped with an error: {}'.format(ex)\r\n        report.section('Details for a bug report', traceback.format_exc().splitlines())\r\n    return report.lines()\r\n# ---------------------------------------------------------------- end of shared code\r\n\r\nimport math\r\nfrom Autodesk.Revit.DB import (BuiltInCategory, BuiltInParameter, CurveElement, FamilySymbol,\r\n                               FilteredElementCollector, IndependentTag, LinkElementId, Reference, SpatialElement,\r\n                               SpatialElementTag, TagOrientation, UV)\r\n\r\nTRANSACTION = 'aoarchi: Number Along a Path'\r\nJOIN_TOLERANCE_FT = mm_to_ft(20)\r\nSIDE_BUCKET_FT = mm_to_ft(10)\r\nTAG_VIEWS = ('FloorPlan', 'CeilingPlan', 'AreaPlan', 'EngineeringPlan', 'Section', 'Elevation', 'Detail')\r\nANY_TAGS = ('Multi-Category Tags', 'Keynote Tags')\r\n\r\n\r\ndef chain(polylines, tol=JOIN_TOLERANCE_FT):\r\n    \"\"\"polylines: [(element id value, [(x, y), ...])]. Joins them end to end into one path, starting from the free end\r\n    of the line drawn first (lowest element id). Raises ValueError when they do not join up.\"\"\"\r\n    lines = [(i, list(p)) for i, p in polylines if len(p) >= 2]\r\n    if not lines:\r\n        raise ValueError('no usable lines')\r\n\r\n    def near(a, b):\r\n        return math.hypot(a[0] - b[0], a[1] - b[1]) <= tol\r\n\r\n    def free(k, end):\r\n        p = lines[k][1][0 if end == 0 else -1]\r\n        return not any(near(p, q[1][0]) or near(p, q[1][-1]) for j, q in enumerate(lines) if j != k)\r\n\r\n    starts = sorted((lines[k][0], k, end) for k in range(len(lines)) for end in (0, 1) if free(k, end))\r\n    if starts:\r\n        _, k, end = starts[0]\r\n    else:   # a closed loop: start where the first-drawn line starts\r\n        k, end = min(range(len(lines)), key=lambda j: lines[j][0]), 0\r\n    first = lines.pop(k)[1]\r\n    path = first if end == 0 else list(reversed(first))\r\n    while lines:\r\n        for j, (_, q) in enumerate(lines):\r\n            if near(path[-1], q[0]):\r\n                path += q[1:]\r\n                break\r\n            if near(path[-1], q[-1]):\r\n                path += list(reversed(q))[1:]\r\n                break\r\n        else:\r\n            raise ValueError('the selected lines do not join end to end (a gap near {:.0f}, {:.0f} mm)'.format(\r\n                ft_to_mm(path[-1][0]), ft_to_mm(path[-1][1])))\r\n        lines.pop(j)\r\n    return path\r\n\r\n\r\ndef locate(path, pt):\r\n    \"\"\"(distance along the path, side: >0 left of travel, distance from the path), all in plan.\"\"\"\r\n    best, along = None, 0.0\r\n    for i in range(len(path) - 1):\r\n        (ax, ay), (bx, by) = path[i], path[i + 1]\r\n        dx, dy = bx - ax, by - ay\r\n        seg2 = dx * dx + dy * dy\r\n        if seg2 <= 0:\r\n            continue\r\n        seg = math.sqrt(seg2)\r\n        t = max(0.0, min(1.0, ((pt[0] - ax) * dx + (pt[1] - ay) * dy) / seg2))\r\n        off = math.hypot(pt[0] - (ax + t * dx), pt[1] - (ay + t * dy))\r\n        if best is None or off < best[2] - 1e-9:\r\n            best = (along + t * seg, dx * (pt[1] - ay) - dy * (pt[0] - ax), off)\r\n        along += seg\r\n    return best\r\n\r\n\r\ndef order(found, one_side_first):\r\n    \"\"\"found: [(along, side, key)] -> keys in numbering order.\"\"\"\r\n    if one_side_first:\r\n        ranked = sorted(found, key=lambda f: (0 if f[1] >= 0 else 1, f[0]))\r\n    else:\r\n        ranked = sorted(found, key=lambda f: (int(round(f[0] / SIDE_BUCKET_FT)), 0 if f[1] >= 0 else 1, f[0]))\r\n    return [f[2] for f in ranked]\r\n\r\n\r\ndef number_text(prefix, n, digits, suffix):\r\n    return '{}{}{}'.format(prefix, str(n).zfill(digits) if digits > 0 else str(n), suffix)\r\n\r\n\r\ndef point_of(e):\r\n    loc = e.Location\r\n    if loc is not None:\r\n        p = getattr(loc, 'Point', None)\r\n        if p is not None:\r\n            return p\r\n        c = getattr(loc, 'Curve', None)\r\n        if c is not None:\r\n            a, b = c.GetEndPoint(0), c.GetEndPoint(1)\r\n            return a.Add(b).Multiply(0.5)\r\n    bb = e.get_BoundingBox(None)\r\n    if bb is not None:\r\n        return bb.Min.Add(bb.Max).Multiply(0.5)\r\n    return None\r\n\r\n\r\ndef level_id_of(e):\r\n    lid = getattr(e, 'LevelId', None)\r\n    if lid is not None and id_value(lid) != -1:\r\n        return id_value(lid)\r\n    for bip in (BuiltInParameter.SCHEDULE_LEVEL_PARAM, BuiltInParameter.FAMILY_LEVEL_PARAM):\r\n        p = e.get_Parameter(bip)\r\n        if p is not None and id_value(p.AsElementId()) != -1:\r\n            return id_value(p.AsElementId())\r\n    return None\r\n\r\n\r\nclass Target(object):\r\n    \"\"\"Reads and writes the number on one kind of element.\"\"\"\r\n\r\n    def __init__(self, param_name):\r\n        self.name = param_name\r\n\r\n    def label(self, e):\r\n        if self.name:\r\n            return self.name\r\n        return 'Number' if isinstance(e, SpatialElement) else 'Mark'\r\n\r\n    def read(self, e):\r\n        if self.name:\r\n            return param_text(e, self.name)\r\n        if isinstance(e, SpatialElement):\r\n            return str(e.Number or '')\r\n        return param_text(e, BuiltInParameter.ALL_MODEL_MARK)\r\n\r\n    def write(self, e, text):\r\n        if self.name:\r\n            set_text_param(e, self.name, text)\r\n        elif isinstance(e, SpatialElement):\r\n            e.Number = text\r\n        else:\r\n            set_text_param(e, BuiltInParameter.ALL_MODEL_MARK, text)\r\n\r\n\r\n# ------------------------------------------------------------------------------------------------ tags\r\ndef singular(name):\r\n    words = str(name).split()\r\n    if words and words[-1].endswith('s') and not words[-1].endswith('ss'):\r\n        words[-1] = words[-1][:-1]\r\n    return ' '.join(words)\r\n\r\n\r\ndef tag_kind(category, tag_type, view):\r\n    \"\"\"How elements of the category take tags of this type in this view: 'room', 'area' or 'element'. InputError\r\n    when they cannot, before anything changes.\"\"\"\r\n    if not isinstance(tag_type, FamilySymbol) or tag_type.Category is None or not tag_type.Category.IsTagCategory:\r\n        raise InputError(\"'Tag type' needs a tag family type, not {}.\".format(describe(tag_type)))\r\n    if view is None or view.IsTemplate or str(view.ViewType) not in TAG_VIEWS:\r\n        raise InputError(\"Tags go in a plan, section or elevation: open one, or switch off 'Tag them in this view'.\")\r\n    label = '{}: {}'.format(tag_type.FamilyName, elem_name(tag_type))\r\n    tag_cat = tag_type.Category.Name\r\n    bic = category.BuiltInCategory\r\n    if bic == BuiltInCategory.OST_Rooms:\r\n        if tag_type.Category.BuiltInCategory != BuiltInCategory.OST_RoomTags:\r\n            raise InputError(\"'{}' is a {} type; rooms take room tags.\".format(label, tag_cat))\r\n        return 'room'\r\n    if bic == BuiltInCategory.OST_Areas:\r\n        if tag_type.Category.BuiltInCategory != BuiltInCategory.OST_AreaTags:\r\n            raise InputError(\"'{}' is a {} type; areas take area tags.\".format(label, tag_cat))\r\n        if str(view.ViewType) != 'AreaPlan':\r\n            raise InputError('Area tags go in area plans: open the area plan to tag in.')\r\n        return 'area'\r\n    if bic == BuiltInCategory.OST_MEPSpaces:\r\n        raise InputError(\"This graph does not place space tags: switch off 'Tag them in this view'.\")\r\n    if tag_cat not in ANY_TAGS and tag_cat != singular(category.Name) + ' Tags':\r\n        raise InputError(\"'{}' is a {} type, which cannot tag {}.\".format(label, tag_cat, category.Name.lower()))\r\n    return 'element'\r\n\r\n\r\ndef tagged_in(view):\r\n    \"\"\"Ids of the elements any tag in the view already points at.\"\"\"\r\n    found = set()\r\n    for t in FilteredElementCollector(doc, view.Id).OfClass(IndependentTag).ToElements():\r\n        try:\r\n            found.update(id_value(i) for i in t.GetTaggedLocalElementIds())\r\n        except Exception:\r\n            pass\r\n    for t in FilteredElementCollector(doc, view.Id).OfClass(SpatialElementTag).ToElements():\r\n        rid = getattr(t, 'TaggedLocalRoomId', None)\r\n        if rid is not None and id_value(rid) != -1:\r\n            found.add(id_value(rid))\r\n        area = getattr(t, 'Area', None)\r\n        if area is not None:\r\n            found.add(id_value(area.Id))\r\n    return found\r\n\r\n\r\ndef place_tag(kind, e, view, tag_type):\r\n    p = point_of(e)\r\n    if p is None:\r\n        raise Exception('it has no location to tag')\r\n    if kind == 'element':\r\n        IndependentTag.Create(doc, tag_type.Id, view.Id, Reference(e), False, TagOrientation.Horizontal, p)\r\n        return\r\n    if kind == 'room':\r\n        tag = doc.Create.NewRoomTag(LinkElementId(e.Id), UV(p.X, p.Y), view.Id)\r\n    else:\r\n        tag = doc.Create.NewAreaTag(view, e, UV(p.X, p.Y))\r\n    if tag is None:\r\n        raise Exception('Revit placed no tag')\r\n    if id_value(tag.GetTypeId()) != id_value(tag_type.Id):\r\n        tag.ChangeTypeId(tag_type.Id)\r\n\r\n\r\ndef main(report):\r\n    category = category_of(_in(0))\r\n    if category is None:\r\n        raise InputError('Pick the category to number.')\r\n    target = Target(as_text(_in(1), ''))\r\n    prefix = str(_in(2, '') or '')\r\n    suffix = str(_in(6, '') or '')\r\n    start = as_int(_in(3), 'Start number', 1, 0)\r\n    digits = as_int(_in(4), 'Digits', 0, 0)\r\n    step = as_int(_in(5), 'Step', 1, 1)\r\n    reach = mm_to_ft(as_number(_in(7), 'Search distance (mm)', 4000, 1))\r\n    one_side = as_bool(_in(8), False)\r\n    reverse = as_bool(_in(9), False)\r\n    level_only = as_bool(_in(10), True)\r\n    tag_them = as_bool(_in(11), False)\r\n    tag_type = picked(_in(12))\r\n    preview = as_bool(_in(13), False)\r\n\r\n    if uidoc is None:\r\n        raise InputError('Revit has no active document view.')\r\n    picked_ids = [doc.GetElement(i) for i in uidoc.Selection.GetElementIds()]\r\n    curves = [e for e in picked_ids if isinstance(e, CurveElement)]\r\n    if not curves:\r\n        raise InputError('Select the path in Revit first: one line, a spline, or lines joined end to end.')\r\n    polylines = [(id_value(c.Id), [(p.X, p.Y) for p in c.GeometryCurve.Tessellate()]) for c in curves]\r\n    try:\r\n        path = chain(polylines)\r\n    except ValueError as ex:\r\n        raise InputError('The path cannot be followed: {}.'.format(ex))\r\n    if reverse:\r\n        path = list(reversed(path))\r\n\r\n    view = doc.ActiveView\r\n    level_id = None\r\n    if level_only:\r\n        lv = getattr(view, 'GenLevel', None) if view is not None else None\r\n        if lv is None:\r\n            raise InputError(\"Open the plan view of the level to number, or switch off \\\"Active view's level only\\\".\")\r\n        level_id = id_value(lv.Id)\r\n    kind = None\r\n    if tag_them:\r\n        if tag_type is None:\r\n            raise InputError(\"Pick a tag type, or switch off 'Tag them in this view'.\")\r\n        kind = tag_kind(category, tag_type, view)\r\n\r\n    elements = FilteredElementCollector(doc).OfCategoryId(category.Id).WhereElementIsNotElementType().ToElements()\r\n    found, other_level, unplaced, skipped = [], 0, 0, []\r\n    for e in elements:\r\n        if level_id is not None and level_id_of(e) != level_id:\r\n            other_level += 1\r\n            continue\r\n        pt = point_of(e)\r\n        if pt is None:\r\n            unplaced += 1\r\n            continue\r\n        hit = locate(path, (pt.X, pt.Y))\r\n        if hit is not None and hit[2] <= reach:\r\n            found.append((hit[0], hit[1], e))\r\n    ordered = order(found, one_side)\r\n    if not ordered:\r\n        raise InputError('No {} within {:g} mm of the path{}.'.format(\r\n            category.Name, ft_to_mm(reach), ' on this level' if level_only else ''))\r\n\r\n    plan, n = [], start\r\n    for e in ordered:\r\n        new = number_text(prefix, n, digits, suffix)\r\n        n += step\r\n        if is_grouped(e):\r\n            skipped.append('{}: in a group (number it inside the group)'.format(describe(e)))\r\n            continue\r\n        why = not_editable_reason(e)\r\n        if why:\r\n            skipped.append('{}: {}'.format(describe(e), why))\r\n            continue\r\n        plan.append((e, target.read(e), new))\r\n\r\n    in_run = set(id_value(e.Id) for e in ordered)\r\n    new_values = set(new for _, _, new in plan)\r\n    clashes = []\r\n    for e in elements:\r\n        if id_value(e.Id) in in_run:\r\n            continue\r\n        v = target.read(e)\r\n        if v and v in new_values:\r\n            clashes.append('{} is also on {}, which is not on this path'.format(v, describe(e)))\r\n\r\n    to_tag, tag_notes = [], []\r\n    if tag_them:\r\n        why = not_editable_reason(view)\r\n        if why:\r\n            tag_notes.append('No tags placed: the view {} is {}.'.format(elem_name(view), why))\r\n        else:\r\n            shown = set(id_value(i) for i in FilteredElementCollector(doc, view.Id).OfCategoryId(category.Id)\r\n                        .WhereElementIsNotElementType().ToElementIds())\r\n            have = tagged_in(view)\r\n            hidden = [e for e, _, _ in plan if id_value(e.Id) not in shown]\r\n            already = [e for e, _, _ in plan if id_value(e.Id) in shown and id_value(e.Id) in have]\r\n            to_tag = [e for e, _, _ in plan if id_value(e.Id) in shown and id_value(e.Id) not in have]\r\n            if already:\r\n                tag_notes.append('{} already had a tag in this view.'.format(len(already)))\r\n            if hidden:\r\n                tag_notes.append('{} are not shown in this view, so were not tagged.'.format(len(hidden)))\r\n\r\n    changed, same, failed, tagged, tag_failed = [], [], [], 0, {}\r\n    if not preview:\r\n        with RunTransaction(doc, TRANSACTION):\r\n            for e, old, new in plan:\r\n                if old == new:\r\n                    same.append(new)\r\n                    continue\r\n                try:\r\n                    target.write(e, new)\r\n                    changed.append('{} -> {}  {}'.format(old or '(blank)', new, describe(e)))\r\n                except Exception as ex:\r\n                    failed.append('{}: {}'.format(describe(e), ex))\r\n            for e in to_tag:\r\n                try:\r\n                    place_tag(kind, e, view, tag_type)\r\n                    tagged += 1\r\n                except Exception as ex:\r\n                    tag_failed.setdefault(str(ex), []).append(describe(e))\r\n    else:\r\n        for e, old, new in plan:\r\n            (same if old == new else changed).append(\r\n                new if old == new else '{} -> {}  {}'.format(old or '(blank)', new, describe(e)))\r\n        tagged = len(to_tag)\r\n\r\n    first, last = (plan[0][2], plan[-1][2]) if plan else ('', '')\r\n    report.summary = '{}{} {}: {} {}, {} already right, {} skipped{}.{}{}'.format(\r\n        'PREVIEW, nothing changed. ' if preview else '', len(ordered), category.Name,\r\n        len(changed), 'would change' if preview else 'renumbered', len(same), len(skipped) + len(failed),\r\n        ' ({} to {})'.format(first, last) if plan else '',\r\n        ' {} {}.'.format(tagged, 'would be tagged' if preview else 'tagged') if tag_them else '',\r\n        ' {} clash(es) with elements off the path.'.format(len(clashes)) if clashes else '')\r\n    report.section('Would change' if preview else 'Renumbered', changed)\r\n    report.section('Skipped', skipped + failed)\r\n    report.section('Not tagged', ['{} {}: {} (first: {})'.format(len(v), category.Name, k, v[0])\r\n                                  for k, v in sorted(tag_failed.items())])\r\n    report.section('Clashes: these numbers are also used off the path', clashes)\r\n    notes = list(tag_notes)\r\n    if other_level:\r\n        notes.append('{} {} on other levels were left alone.'.format(other_level, category.Name))\r\n    if unplaced:\r\n        notes.append('{} {} have no location (unplaced) and were left alone.'.format(unplaced, category.Name))\r\n    if len(picked_ids) > len(curves):\r\n        notes.append('{} selected element(s) that are not lines were ignored.'.format(len(picked_ids) - len(curves)))\r\n    report.section('Notes', notes)\r\n\r\n\r\n# ---- run ----\r\nOUT = run_graph(main)\r\n",
+      "Engine": "CPython3",
+      "VariableInputPorts": true,
+      "Id": "87d767b7adb15a50aaa6e67c26322e7e",
+      "NodeType": "PythonScriptNode",
+      "Inputs": [
+        {
+          "Id": "a055f1fc70585dffbd1ada276e22ad18",
+          "Name": "IN[0]",
+          "Description": "Input #0",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "0da15e9b687d5af0a0a4157d45138010",
+          "Name": "IN[1]",
+          "Description": "Input #1",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "7e95d7ae6f815df798ece12a48a5ef37",
+          "Name": "IN[2]",
+          "Description": "Input #2",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "76ad7243ecb6505e8fd1a0836d081018",
+          "Name": "IN[3]",
+          "Description": "Input #3",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "572715989dbf5554b5bc6a520fb78d68",
+          "Name": "IN[4]",
+          "Description": "Input #4",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "ba477f2a6b7457f2a0f33e71b7b03e2d",
+          "Name": "IN[5]",
+          "Description": "Input #5",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "c6d69d14f5ec565a87de52e40204042a",
+          "Name": "IN[6]",
+          "Description": "Input #6",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "cfcbf713f80352df8e9a442d470cdf69",
+          "Name": "IN[7]",
+          "Description": "Input #7",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "241415e1e7975a599eac7ac0d67d4650",
+          "Name": "IN[8]",
+          "Description": "Input #8",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "25488b1abc5f54bdaecb1938be79fd4e",
+          "Name": "IN[9]",
+          "Description": "Input #9",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "fb14699a8cc05e18b7e9e5b121ca10c1",
+          "Name": "IN[10]",
+          "Description": "Input #10",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "04d9b984d94f5d6a9d7b994f22a87992",
+          "Name": "IN[11]",
+          "Description": "Input #11",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "0ad71c04c4515f16b249e64f5f211df8",
+          "Name": "IN[12]",
+          "Description": "Input #12",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        },
+        {
+          "Id": "b79b24ec6b455bd29039d04644d803c4",
+          "Name": "IN[13]",
+          "Description": "Input #13",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Outputs": [
+        {
+          "Id": "12c7f43a32b65bd5b22d111311000408",
+          "Name": "OUT",
+          "Description": "Result of the python script",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Runs an embedded Python script."
+    },
+    {
+      "ConcreteType": "CoreNodeModels.Watch, CoreNodeModels",
+      "WatchWidth": 720.0,
+      "WatchHeight": 520.0,
+      "Id": "8b2a1372541b555e99008442c0876d7e",
+      "NodeType": "ExtensionNode",
+      "Inputs": [
+        {
+          "Id": "0727fea5913158be916a2c0eb25da6af",
+          "Name": "",
+          "Description": "Node to show output from",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Outputs": [
+        {
+          "Id": "8c15231344995c94ba3ac573c44c9c09",
+          "Name": "",
+          "Description": "Node output",
+          "UsingDefaultValue": false,
+          "Level": 2,
+          "UseLevels": false,
+          "KeepListStructure": false
+        }
+      ],
+      "Replication": "Disabled",
+      "Description": "Visualizes a node's output"
+    }
+  ],
+  "Connectors": [
+    {
+      "Start": "e98c70ecbffc5e79a60f354e962137f1",
+      "End": "a055f1fc70585dffbd1ada276e22ad18",
+      "Id": "deeb5b3311485557ae336940cf31e184",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "0ec82f5404345bb294577584f4faf7f3",
+      "End": "0da15e9b687d5af0a0a4157d45138010",
+      "Id": "46715bec972754be96e49d1ac5831051",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "52af9bfd37585693b4cd5f9a527ed981",
+      "End": "7e95d7ae6f815df798ece12a48a5ef37",
+      "Id": "dadd4cc2ecb458f08c001014618a6190",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "29772322c9c159ae968164b9a2225e1f",
+      "End": "76ad7243ecb6505e8fd1a0836d081018",
+      "Id": "9c9f50d09fa75cd1ac170e3a29054a4b",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "7e1dbc3296d55151a5b7669a7380d327",
+      "End": "572715989dbf5554b5bc6a520fb78d68",
+      "Id": "5f957d400c3f55eea8476579a8c4ccc2",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "e17184c2e35e5274a72073705f1e98e8",
+      "End": "ba477f2a6b7457f2a0f33e71b7b03e2d",
+      "Id": "fdda109ee68b5a0195105869715238ab",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "e8bc8d6551405d91b46cb08ba2f81491",
+      "End": "c6d69d14f5ec565a87de52e40204042a",
+      "Id": "d34f35feb71b5264b68ab5e2f8493dd4",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "46a7098387e751b4b6ef48f973fd0534",
+      "End": "cfcbf713f80352df8e9a442d470cdf69",
+      "Id": "8eab395c44085b7ab15c2092ec45fa5d",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "4b212ca6d7ed59888fa7255ebbd760c1",
+      "End": "241415e1e7975a599eac7ac0d67d4650",
+      "Id": "ca158defb7eb58978debeacb082e7f40",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "0f55e1ea1ef65f77a7cf59c35c8f792c",
+      "End": "25488b1abc5f54bdaecb1938be79fd4e",
+      "Id": "6186d301f36d58579d6d311d480f2cc3",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "eb905ce8742e5b208896573d7af3244f",
+      "End": "fb14699a8cc05e18b7e9e5b121ca10c1",
+      "Id": "79ab1476ccb6574f9a19fc3bc0fed455",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "60ed5ea8a4025dc891e0f81e883e3044",
+      "End": "04d9b984d94f5d6a9d7b994f22a87992",
+      "Id": "09ffb4aabac45b89a22717c0c6ea2d87",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "dd763ff5774f55bc8209dffd2f4e4840",
+      "End": "0ad71c04c4515f16b249e64f5f211df8",
+      "Id": "b847ff41cc375a7ea2807a171c5ee07c",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "2b52257a655b5a1cafc9785e969bdcf8",
+      "End": "b79b24ec6b455bd29039d04644d803c4",
+      "Id": "57934501bd8f502b85170484f50405d4",
+      "IsHidden": "False"
+    },
+    {
+      "Start": "12c7f43a32b65bd5b22d111311000408",
+      "End": "0727fea5913158be916a2c0eb25da6af",
+      "Id": "8d73fda664ee5fb98c63e9852596d9be",
+      "IsHidden": "False"
+    }
+  ],
+  "Dependencies": [],
+  "NodeLibraryDependencies": [],
+  "EnableLegacyPolyCurveBehavior": true,
+  "Thumbnail": "",
+  "GraphDocumentationURL": null,
+  "ExtensionWorkspaceData": [
+    {
+      "ExtensionGuid": "28992e1d-abb9-417f-8b1b-05e053bee670",
+      "Name": "Properties",
+      "Version": "3.3",
+      "Data": {}
+    },
+    {
+      "ExtensionGuid": "DFBD9CC0-DB40-457A-939E-8C8555555A9D",
+      "Name": "Generative Design",
+      "Version": "8.2",
+      "Data": {}
+    }
+  ],
+  "Author": "Angus O (aoarchi)",
+  "Linting": {
+    "activeLinter": "None",
+    "activeLinterId": "7b75fb44-43fd-4631-a878-29f4d5d8399a",
+    "warningCount": 0,
+    "errorCount": 0
+  },
+  "Bindings": [],
+  "View": {
+    "Dynamo": {
+      "ScaleFactor": 1.0,
+      "HasRunWithoutCrash": true,
+      "IsVisibleInDynamoLibrary": true,
+      "Version": "3.3.0.6316",
+      "RunType": "Manual",
+      "RunPeriod": "1000"
+    },
+    "Camera": {
+      "Name": "_Background Preview",
+      "EyeX": -17.0,
+      "EyeY": 24.0,
+      "EyeZ": 50.0,
+      "LookX": 12.0,
+      "LookY": -13.0,
+      "LookZ": -58.0,
+      "UpX": 0.0,
+      "UpY": 1.0,
+      "UpZ": 0.0
+    },
+    "ConnectorPins": [],
+    "NodeViews": [
+      {
+        "Id": "110ae7ffc91c573ba1b5d2c4ed8cbcf1",
+        "Name": "Category",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 0.0
+      },
+      {
+        "Id": "f5966ac64cf851e7a793afcb76b710bb",
+        "Name": "Parameter",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 130.0
+      },
+      {
+        "Id": "389c236424cd5b069094c3731ab5971b",
+        "Name": "Prefix",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 260.0
+      },
+      {
+        "Id": "13d425c6355f5e20b661eca842ee31b2",
+        "Name": "Start number",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 390.0
+      },
+      {
+        "Id": "4d5349fd7ad95c9cb31b548118a60980",
+        "Name": "Digits",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 520.0
+      },
+      {
+        "Id": "a9873a4040ca577d997c88d57128526f",
+        "Name": "Step",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 650.0
+      },
+      {
+        "Id": "f5c2a53234b35f36836c27d9502d7711",
+        "Name": "Suffix",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 780.0
+      },
+      {
+        "Id": "74771c6c56e2518b80e2c7ea4ae6ce80",
+        "Name": "Search distance (mm)",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 910.0
+      },
+      {
+        "Id": "90a5e7b424995592abef61b72f40edf7",
+        "Name": "One side first",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 1040.0
+      },
+      {
+        "Id": "19bf8b21e7c556158160c4127338f16a",
+        "Name": "Reverse direction",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 1170.0
+      },
+      {
+        "Id": "612ae3b2d94e5ac8870dbc9e4236b124",
+        "Name": "Active view's level only",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 1300.0
+      },
+      {
+        "Id": "46f286e1056455348386e634c5b2a155",
+        "Name": "Tag them in this view",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 1430.0
+      },
+      {
+        "Id": "d5ae8d3ddca155eab14b7928a98b3748",
+        "Name": "Tag type",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 1560.0
+      },
+      {
+        "Id": "474c8fbf4b4d51539de303cdecc15660",
+        "Name": "Preview only",
+        "IsSetAsInput": true,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 0.0,
+        "Y": 1690.0
+      },
+      {
+        "Id": "87d767b7adb15a50aaa6e67c26322e7e",
+        "Name": "Number Along a Path",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": false,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 520.0,
+        "Y": 845.0
+      },
+      {
+        "Id": "8b2a1372541b555e99008442c0876d7e",
+        "Name": "Result",
+        "IsSetAsInput": false,
+        "IsSetAsOutput": true,
+        "Excluded": false,
+        "ShowGeometry": true,
+        "X": 900.0,
+        "Y": 845.0
+      }
+    ],
+    "Annotations": [],
+    "X": 60.0,
+    "Y": 120.0,
+    "Zoom": 0.75
+  }
+}
